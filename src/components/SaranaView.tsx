@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { SaranaSanitasi, JenisSarana, KondisiSarana, StatusKeberfungsian, IdentitasWilayah } from '../types/sanitasi';
+import { SaranaSanitasi, JenisSarana, KondisiSarana, StatusKeberfungsian, StatusBantuan, IdentitasWilayah } from '../types/sanitasi';
 import {
   Plus,
   Search,
@@ -27,7 +27,8 @@ import {
   LayoutGrid,
   List,
 } from 'lucide-react';
-import { exportToCSV } from '../services/googleSheets';
+import { exportToCSV, isSudahMenerimaBantuan } from '../services/googleSheets';
+import { sanitizeImageUrl, buildSafeMapsUrl, sanitizePlainText } from '../services/security';
 
 interface SaranaViewProps {
   saranaList: SaranaSanitasi[];
@@ -105,6 +106,7 @@ export default function SaranaView({
   const [filterKondisi, setFilterKondisi] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
   const [filterSeptic, setFilterSeptic] = useState('');
+  const [filterBantuan, setFilterBantuan] = useState('');
 
   // Form State
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
@@ -120,6 +122,7 @@ export default function SaranaView({
     namaPemilik: '',
     nik: '',
     noHp: '',
+    jumlahKK: 1,
     jumlahPengguna: 4,
     alamatLengkap: '',
     kecamatan: wilayahList[0]?.kecamatan || 'Aesesa',
@@ -127,6 +130,7 @@ export default function SaranaView({
     dusun: '',
     jenisSarana: 'Septic Tank Konvensional' as JenisSarana,
     memilikiSepticTank: true,
+    statusBantuan: 'Sudah Menerima' as StatusBantuan,
     latitude: -8.5724,
     longitude: 121.2891,
     kondisi: 'Baik' as KondisiSarana,
@@ -165,6 +169,8 @@ export default function SaranaView({
     if (filterStatus && item.status !== filterStatus) return false;
     if (filterSeptic === 'ya' && !item.memilikiSepticTank) return false;
     if (filterSeptic === 'tidak' && item.memilikiSepticTank) return false;
+    if (filterBantuan === 'sudah' && !isSudahMenerimaBantuan(item)) return false;
+    if (filterBantuan === 'belum' && isSudahMenerimaBantuan(item)) return false;
 
     if (searchTerm) {
       const q = searchTerm.toLowerCase();
@@ -199,6 +205,7 @@ export default function SaranaView({
       namaPemilik: item.namaPemilik,
       nik: item.nik || '',
       noHp: item.noHp || '',
+      jumlahKK: Number(item.jumlahKK) || 1,
       jumlahPengguna: item.jumlahPengguna,
       alamatLengkap: item.alamatLengkap,
       kecamatan: item.kecamatan,
@@ -206,6 +213,7 @@ export default function SaranaView({
       dusun: item.dusun,
       jenisSarana: item.jenisSarana,
       memilikiSepticTank: item.memilikiSepticTank,
+      statusBantuan: item.statusBantuan || (isSudahMenerimaBantuan(item) ? 'Sudah Menerima' : 'Belum Menerima'),
       latitude: item.latitude,
       longitude: item.longitude,
       kondisi: item.kondisi,
@@ -271,6 +279,17 @@ export default function SaranaView({
 
     const submissionData = {
       ...formData,
+      namaPemilik: sanitizePlainText(formData.namaPemilik.trim(), 150),
+      nik: sanitizePlainText(formData.nik.trim(), 32),
+      noHp: sanitizePlainText(formData.noHp.trim(), 32),
+      alamatLengkap: sanitizePlainText(formData.alamatLengkap.trim(), 250),
+      kecamatan: sanitizePlainText(formData.kecamatan.trim(), 100),
+      desaKelurahan: sanitizePlainText(formData.desaKelurahan.trim(), 100),
+      dusun: sanitizePlainText(formData.dusun.trim(), 100),
+      sumberDana: sanitizePlainText(formData.sumberDana.trim(), 100),
+      keteranganKerusakan: sanitizePlainText(formData.keteranganKerusakan.trim(), 400),
+      surveyor: sanitizePlainText(formData.surveyor.trim(), 100),
+      fotoUrl: sanitizeImageUrl(formData.fotoUrl),
       latitude: validLat,
       longitude: validLng,
     };
@@ -292,6 +311,7 @@ export default function SaranaView({
       'Nama Pemilik': s.namaPemilik,
       NIK: s.nik || '',
       'No HP': s.noHp || '',
+      'Jumlah KK': Number(s.jumlahKK) || 1,
       'Jumlah Pengguna (Jiwa)': s.jumlahPengguna,
       'Alamat Lengkap': s.alamatLengkap,
       Kecamatan: s.kecamatan,
@@ -299,6 +319,7 @@ export default function SaranaView({
       Dusun: s.dusun,
       'Jenis Sarana': s.jenisSarana,
       'Memiliki Septic Tank': s.memilikiSepticTank ? 'Ya' : 'Tidak',
+      'Status Bantuan': isSudahMenerimaBantuan(s) ? 'Sudah Menerima' : 'Belum Menerima',
       Latitude: s.latitude,
       Longitude: s.longitude,
       Kondisi: s.kondisi,
@@ -465,7 +486,17 @@ export default function SaranaView({
             <option value="tidak">Belum Memiliki</option>
           </select>
 
-          {(filterKecamatan || filterDesa || filterJenis || filterKondisi || filterStatus || filterSeptic || searchTerm) && (
+          <select
+            value={filterBantuan}
+            onChange={(e) => setFilterBantuan(e.target.value)}
+            className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-md text-slate-700"
+          >
+            <option value="">Status Bantuan (Semua)</option>
+            <option value="sudah">Sudah Menerima Bantuan</option>
+            <option value="belum">Belum Menerima Bantuan</option>
+          </select>
+
+          {(filterKecamatan || filterDesa || filterJenis || filterKondisi || filterStatus || filterSeptic || filterBantuan || searchTerm) && (
             <button
               onClick={() => {
                 setSearchTerm('');
@@ -475,6 +506,7 @@ export default function SaranaView({
                 setFilterKondisi('');
                 setFilterStatus('');
                 setFilterSeptic('');
+                setFilterBantuan('');
               }}
               className="text-slate-500 hover:text-slate-700 underline text-xs ml-auto"
             >
@@ -526,7 +558,8 @@ export default function SaranaView({
                       <td className="py-3 px-3">
                         <div className="font-bold text-slate-900 text-xs">{item.namaPemilik}</div>
                         <div className="text-[11px] text-slate-500">
-                          {item.nik ? `NIK: ${item.nik}` : `${item.jumlahPengguna} Jiwa`}
+                          {item.nik ? `NIK: ${item.nik} • ` : ''}
+                          {Number(item.jumlahKK) || 1} KK ({item.jumlahPengguna} Jiwa)
                         </div>
                       </td>
                       <td className="py-3 px-3">
@@ -537,7 +570,20 @@ export default function SaranaView({
                       </td>
                       <td className="py-3 px-3">
                         <span className="font-medium text-slate-800 block">{item.jenisSarana}</span>
-                        <span className="text-[10px] text-slate-500">{item.sumberDana} ({item.tahunPembangunan || '-'})</span>
+                        <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                              isSudahMenerimaBantuan(item)
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {isSudahMenerimaBantuan(item) ? 'Sudah Bantuan' : 'Belum Bantuan'}
+                          </span>
+                          <span className="text-[10px] text-slate-500">
+                            {item.sumberDana} ({item.tahunPembangunan || '-'})
+                          </span>
+                        </div>
                       </td>
                       <td className="py-3 px-3 text-center">
                         {item.memilikiSepticTank ? (
@@ -572,7 +618,7 @@ export default function SaranaView({
                           {item.latitude.toFixed(4)}, {item.longitude.toFixed(4)}
                         </div>
                         <a
-                          href={`https://www.google.com/maps?q=${item.latitude},${item.longitude}`}
+                          href={buildSafeMapsUrl(item.latitude, item.longitude)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-[10px] text-blue-600 hover:underline flex items-center gap-0.5 mt-0.5"
@@ -581,7 +627,7 @@ export default function SaranaView({
                         </a>
                       </td>
                       <td className="py-3 px-3 text-center">
-                        {item.fotoUrl ? (
+                        {sanitizeImageUrl(item.fotoUrl) ? (
                           <button
                             onClick={() => {
                               if (onOpenDetailModal) onOpenDetailModal(item);
@@ -589,7 +635,7 @@ export default function SaranaView({
                             }}
                             className="relative group w-9 h-9 rounded-md overflow-hidden border border-slate-200 inline-block"
                           >
-                            <img src={item.fotoUrl} alt={item.namaPemilik} className="w-full h-full object-cover" />
+                            <img src={sanitizeImageUrl(item.fotoUrl)} alt={item.namaPemilik} className="w-full h-full object-cover" />
                           </button>
                         ) : (
                           <span className="text-[11px] text-slate-300">-</span>
@@ -660,8 +706,8 @@ export default function SaranaView({
               <div>
                 {/* Photo Thumbnail */}
                 <div className="relative h-40 bg-slate-100 overflow-hidden">
-                  {item.fotoUrl ? (
-                    <img src={item.fotoUrl} alt={item.namaPemilik} className="w-full h-full object-cover" />
+                  {sanitizeImageUrl(item.fotoUrl) ? (
+                    <img src={sanitizeImageUrl(item.fotoUrl)} alt={item.namaPemilik} className="w-full h-full object-cover" />
                   ) : (
                     <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 bg-slate-100">
                       <Camera className="w-8 h-8 mb-1 opacity-50" />
@@ -715,12 +761,20 @@ export default function SaranaView({
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-400 text-[10px] block">Pengguna:</span>
-                      <span className="font-medium text-slate-800">{item.jumlahPengguna} Jiwa</span>
+                      <span className="text-slate-400 text-[10px] block">Keluarga / Pengguna:</span>
+                      <span className="font-medium text-slate-800">
+                        {Number(item.jumlahKK) || 1} KK ({item.jumlahPengguna} Jiwa)
+                      </span>
                     </div>
                     <div>
-                      <span className="text-slate-400 text-[10px] block">Sumber Dana:</span>
-                      <span className="font-medium text-slate-800 truncate block">{item.sumberDana || 'CK'}</span>
+                      <span className="text-slate-400 text-[10px] block">Status Bantuan:</span>
+                      <span
+                        className={`font-semibold block truncate ${
+                          isSudahMenerimaBantuan(item) ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {isSudahMenerimaBantuan(item) ? 'Sudah Menerima' : 'Belum Menerima'}
+                      </span>
                     </div>
                   </div>
 
@@ -736,7 +790,7 @@ export default function SaranaView({
               {/* Card Footer Actions */}
               <div className="p-3 bg-slate-50/80 border-t border-slate-100 flex items-center justify-between text-xs">
                 <a
-                  href={`https://www.google.com/maps?q=${item.latitude},${item.longitude}`}
+                  href={buildSafeMapsUrl(item.latitude, item.longitude)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-blue-600 hover:text-blue-800 font-semibold flex items-center gap-1"
@@ -808,9 +862,9 @@ export default function SaranaView({
                 </div>
 
                 {/* Photo Preview */}
-                {current.fotoUrl && (
+                {sanitizeImageUrl(current.fotoUrl) && (
                   <div className="w-full h-56 rounded-xl overflow-hidden mb-4 bg-slate-100 shadow-inner">
-                    <img src={current.fotoUrl} alt={current.namaPemilik} className="w-full h-full object-cover" />
+                    <img src={sanitizeImageUrl(current.fotoUrl)} alt={current.namaPemilik} className="w-full h-full object-cover" />
                   </div>
                 )}
 
@@ -826,8 +880,20 @@ export default function SaranaView({
                       <span className="font-semibold text-slate-800">{current.nik || '-'}</span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block text-[11px]">Jumlah Pengguna</span>
-                      <span className="font-semibold text-slate-800">{current.jumlahPengguna} Jiwa</span>
+                      <span className="text-slate-500 block text-[11px]">Jumlah KK & Pengguna</span>
+                      <span className="font-semibold text-slate-800">
+                        {Number(current.jumlahKK) || 1} KK ({current.jumlahPengguna} Jiwa)
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block text-[11px]">Status Bantuan Sanitasi</span>
+                      <span
+                        className={`font-bold ${
+                          isSudahMenerimaBantuan(current) ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {isSudahMenerimaBantuan(current) ? '✅ Sudah Menerima Bantuan' : '⏳ Belum Menerima Bantuan'}
+                      </span>
                     </div>
                     <div>
                       <span className="text-slate-500 block text-[11px]">No Telepon / WA</span>
@@ -900,7 +966,7 @@ export default function SaranaView({
                       </span>
                     </div>
                     <a
-                      href={`https://www.google.com/maps?q=${current.latitude},${current.longitude}`}
+                      href={buildSafeMapsUrl(current.latitude, current.longitude)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-semibold flex items-center gap-1 shadow-xs transition"
@@ -992,15 +1058,27 @@ export default function SaranaView({
                     />
                   </div>
 
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Jumlah Pengguna (Jiwa)</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={formData.jumlahPengguna}
-                      onChange={(e) => setFormData({ ...formData, jumlahPengguna: parseInt(e.target.value, 10) || 1 })}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    />
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Jumlah KK</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={formData.jumlahKK}
+                        onChange={(e) => setFormData({ ...formData, jumlahKK: parseInt(e.target.value, 10) || 1 })}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Jumlah Pengguna (Jiwa)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={formData.jumlahPengguna}
+                        onChange={(e) => setFormData({ ...formData, jumlahPengguna: parseInt(e.target.value, 10) || 1 })}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                    </div>
                   </div>
 
                   <div>
@@ -1286,6 +1364,18 @@ export default function SaranaView({
                   </div>
 
                   <div>
+                    <label className="block font-bold text-slate-700 mb-1">Status Penerima Bantuan</label>
+                    <select
+                      value={formData.statusBantuan}
+                      onChange={(e) => setFormData({ ...formData, statusBantuan: e.target.value as StatusBantuan })}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white font-semibold"
+                    >
+                      <option value="Sudah Menerima">Sudah Menerima Bantuan</option>
+                      <option value="Belum Menerima">Belum Menerima Bantuan</option>
+                    </select>
+                  </div>
+
+                  <div>
                     <label className="block font-bold text-slate-700 mb-1">Sumber Dana Program</label>
                     <input
                       type="text"
@@ -1296,7 +1386,7 @@ export default function SaranaView({
                     />
                   </div>
 
-                  <div>
+                  <div className="sm:col-span-2">
                     <label className="block font-bold text-slate-700 mb-1">Nama Petugas Survey / TFL</label>
                     <input
                       type="text"

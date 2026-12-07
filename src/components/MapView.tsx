@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
-import { SaranaSanitasi, KondisiSarana } from '../types/sanitasi';
+import { SaranaSanitasi } from '../types/sanitasi';
 import { MapPin, Navigation, Eye, CheckCircle2, AlertTriangle, XCircle } from 'lucide-react';
+import { sanitizeImageUrl, buildSafeMapsUrl } from '../services/security';
 
 interface MapViewProps {
   saranaList: SaranaSanitasi[];
@@ -141,38 +142,73 @@ export default function MapView({
 
       const marker = L.marker(latLng, { icon: customIcon });
 
-      // Leaflet Popup content
-      const popupHtml = `
-        <div class="p-1 text-slate-800 text-xs font-sans max-w-[240px]">
-          <div class="font-bold text-sm text-slate-900 leading-tight mb-1">${sarana.namaPemilik}</div>
-          <div class="text-slate-600 mb-2">${sarana.desaKelurahan}, Kec. ${sarana.kecamatan}</div>
-          <div class="space-y-1 py-1 border-t border-b border-slate-200 my-1">
-            <div class="flex justify-between">
-              <span class="text-slate-500">Sarana:</span>
-              <span class="font-medium text-slate-800">${sarana.jenisSarana}</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-slate-500">Kondisi:</span>
-              <span class="font-bold ${sarana.kondisi === 'Baik' ? 'text-emerald-700' : sarana.kondisi === 'Rusak Ringan' ? 'text-amber-700' : 'text-rose-700'}">${sarana.kondisi}</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-slate-500">Status:</span>
-              <span class="font-medium ${sarana.status === 'Berfungsi' ? 'text-emerald-700' : 'text-rose-700'}">${sarana.status}</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-slate-500">Septic Tank:</span>
-              <span class="font-semibold text-slate-700">${sarana.memilikiSepticTank ? 'Ada' : 'Tidak Ada'}</span>
-            </div>
-          </div>
-          <div class="mt-2 flex gap-1">
-            <a href="https://www.google.com/maps?q=${sarana.latitude},${sarana.longitude}" target="_blank" rel="noopener noreferrer" class="flex-1 text-center py-1 bg-blue-600 text-white rounded font-medium hover:bg-blue-700">
-              Navigasi Maps
-            </a>
-          </div>
-        </div>
-      `;
+      // Build Leaflet Popup content via safe DOM nodes (textContent prevents HTML/XSS injection)
+      const popupContainer = document.createElement('div');
+      popupContainer.className = 'p-1 text-slate-800 text-xs font-sans max-w-[240px]';
 
-      marker.bindPopup(popupHtml);
+      const titleEl = document.createElement('div');
+      titleEl.className = 'font-bold text-sm text-slate-900 leading-tight mb-1';
+      titleEl.textContent = sarana.namaPemilik;
+      popupContainer.appendChild(titleEl);
+
+      const locEl = document.createElement('div');
+      locEl.className = 'text-slate-600 mb-2';
+      locEl.textContent = `${sarana.desaKelurahan}, Kec. ${sarana.kecamatan}`;
+      popupContainer.appendChild(locEl);
+
+      const detailsBox = document.createElement('div');
+      detailsBox.className = 'space-y-1 py-1 border-t border-b border-slate-200 my-1';
+
+      const addRow = (label: string, value: string, valueClass: string) => {
+        const row = document.createElement('div');
+        row.className = 'flex justify-between gap-2';
+        const lbl = document.createElement('span');
+        lbl.className = 'text-slate-500';
+        lbl.textContent = label;
+        const val = document.createElement('span');
+        val.className = valueClass;
+        val.textContent = value;
+        row.appendChild(lbl);
+        row.appendChild(val);
+        detailsBox.appendChild(row);
+      };
+
+      addRow('Sarana:', sarana.jenisSarana, 'font-medium text-slate-800');
+      addRow(
+        'Kondisi:',
+        sarana.kondisi,
+        `font-bold ${
+          sarana.kondisi === 'Baik'
+            ? 'text-emerald-700'
+            : sarana.kondisi === 'Rusak Ringan'
+            ? 'text-amber-700'
+            : 'text-rose-700'
+        }`
+      );
+      addRow(
+        'Status:',
+        sarana.status,
+        `font-medium ${sarana.status === 'Berfungsi' ? 'text-emerald-700' : 'text-rose-700'}`
+      );
+      addRow(
+        'Septic Tank:',
+        sarana.memilikiSepticTank ? 'Ada' : 'Tidak Ada',
+        'font-semibold text-slate-700'
+      );
+      popupContainer.appendChild(detailsBox);
+
+      const actionsEl = document.createElement('div');
+      actionsEl.className = 'mt-2 flex gap-1';
+      const mapsLink = document.createElement('a');
+      mapsLink.href = buildSafeMapsUrl(lat, lng);
+      mapsLink.target = '_blank';
+      mapsLink.rel = 'noopener noreferrer';
+      mapsLink.className = 'flex-1 text-center py-1 bg-blue-600 text-white rounded font-medium hover:bg-blue-700';
+      mapsLink.textContent = 'Navigasi Maps';
+      actionsEl.appendChild(mapsLink);
+      popupContainer.appendChild(actionsEl);
+
+      marker.bindPopup(popupContainer);
       marker.on('click', () => {
         setSelectedSaranaDetail(sarana);
         if (onSelectSarana) onSelectSarana(sarana);
@@ -287,10 +323,10 @@ export default function MapView({
               </button>
             </div>
 
-            {selectedSaranaDetail.fotoUrl && (
+            {sanitizeImageUrl(selectedSaranaDetail.fotoUrl) && (
               <div className="w-full h-28 rounded-lg overflow-hidden mb-2 bg-slate-100">
                 <img
-                  src={selectedSaranaDetail.fotoUrl}
+                  src={sanitizeImageUrl(selectedSaranaDetail.fotoUrl)}
                   alt={selectedSaranaDetail.namaPemilik}
                   className="w-full h-full object-cover"
                 />
@@ -338,7 +374,7 @@ export default function MapView({
 
             <div className="flex gap-2">
               <a
-                href={`https://www.google.com/maps?q=${selectedSaranaDetail.latitude},${selectedSaranaDetail.longitude}`}
+                href={buildSafeMapsUrl(selectedSaranaDetail.latitude, selectedSaranaDetail.longitude)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-sm transition"

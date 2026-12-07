@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Lock,
   User,
@@ -10,39 +10,186 @@ import {
   Building2,
   KeyRound,
   ArrowRight,
+  ShieldAlert,
+  CheckCircle2,
+  RefreshCw,
 } from 'lucide-react';
+import { evaluatePasswordStrength } from '../services/security';
+
+export interface AuthSession {
+  token: string;
+  username: string;
+  expiresAt: number;
+}
 
 interface LoginViewProps {
-  onLoginSuccess: () => void;
+  onLoginSuccess: (session: AuthSession) => void;
 }
 
 export default function LoginView({ onLoginSuccess }: LoginViewProps) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  // Server auth initialization state: null = checking, true = login mode, false = first-run admin setup
+  const [isInitialized, setIsInitialized] = useState<boolean | null>(null);
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [lockoutSeconds, setLockoutSeconds] = useState<number>(0);
+
+  const checkAuthStatus = async () => {
+    setServerError(null);
+    setIsInitialized(null);
+    try {
+      const res = await fetch('/api/auth/status', {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      });
+      if (!res.ok) {
+        throw new Error('Status server autentikasi tidak merespons.');
+      }
+      const data = (await res.json()) as { initialized: boolean };
+      setIsInitialized(Boolean(data.initialized));
+    } catch {
+      setServerError('Tidak dapat terhubung ke server keamanan autentikasi.');
+    }
+  };
+
+  useEffect(() => {
+    checkAuthStatus();
+  }, []);
+
+  // Countdown timer when rate-limited / locked out
+  useEffect(() => {
+    if (lockoutSeconds <= 0) return;
+    const timer = setInterval(() => {
+      setLockoutSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [lockoutSeconds]);
+
+  const strength = evaluatePasswordStrength(password);
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (lockoutSeconds > 0) return;
+
     setErrorMessage('');
     setIsLoading(true);
 
-    setTimeout(() => {
-      setIsLoading(false);
-      // Valid credentials requested by user: user: sanitasi, pass: sanitasi@2026
-      if (username.trim() === 'sanitasi' && password === 'sanitasi@2026') {
-        onLoginSuccess();
-      } else {
-        setErrorMessage('Username atau password salah! Silakan periksa kembali akun Anda.');
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          username: username.trim(),
+          password,
+        }),
+      });
+
+      const data = (await res.json().catch(() => ({}))) as {
+        token?: string;
+        username?: string;
+        expiresAt?: number;
+        error?: string;
+        retryAfterSeconds?: number;
+      };
+
+      if (!res.ok || !data.token) {
+        if (res.status === 429 && data.retryAfterSeconds) {
+          setLockoutSeconds(data.retryAfterSeconds);
+        }
+        setErrorMessage(data.error || 'Username atau kata sandi salah.');
+        setIsLoading(false);
+        return;
       }
-    }, 400);
+
+      setPassword('');
+      onLoginSuccess({
+        token: data.token,
+        username: data.username || username.trim(),
+        expiresAt: data.expiresAt || Date.now() + 2 * 60 * 60 * 1000,
+      });
+    } catch {
+      setErrorMessage('Gagal menghubungi server autentikasi. Silakan coba lagi.');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
-  const handleQuickFill = () => {
-    setUsername('sanitasi');
-    setPassword('sanitasi@2026');
+  const handleSetupSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
     setErrorMessage('');
+
+    const trimmedUser = username.trim();
+    if (!/^[a-zA-Z0-9._-]{3,32}$/.test(trimmedUser)) {
+      setErrorMessage('Username harus 3–32 karakter (huruf, angka, titik, garis bawah, atau tanda hubung).');
+      return;
+    }
+
+    if (!strength.valid) {
+      setErrorMessage('Kata sandi minimal 8 karakter dan wajib mengandung huruf serta angka atau simbol.');
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      setErrorMessage('Konfirmasi kata sandi tidak cocok.');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const res = await fetch('/api/auth/setup', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          username: trimmedUser,
+          password,
+        }),
+      });
+
+      const data = (await res.json().catch(() => ({}))) as {
+        token?: string;
+        username?: string;
+        expiresAt?: number;
+        error?: string;
+      };
+
+      if (!res.ok || !data.token) {
+        if (res.status === 409) {
+          setIsInitialized(true);
+        }
+        setErrorMessage(data.error || 'Gagal mengaktifkan akun administrator.');
+        setIsLoading(false);
+        return;
+      }
+
+      setPassword('');
+      setConfirmPassword('');
+      onLoginSuccess({
+        token: data.token,
+        username: data.username || trimmedUser,
+        expiresAt: data.expiresAt || Date.now() + 2 * 60 * 60 * 1000,
+      });
+    } catch {
+      setErrorMessage('Gagal menghubungi server keamanan. Silakan coba lagi.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const formatCountdown = (seconds: number) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins}:${secs.toString().padStart(2, '0')}`;
   };
 
   return (
@@ -68,7 +215,7 @@ export default function LoginView({ onLoginSuccess }: LoginViewProps) {
             SIM-SANITASI CK
           </h1>
           <p className="text-slate-400 text-xs sm:text-sm mt-1 max-w-xs mx-auto">
-            Sistem Informasi Manajemen Sanitasi & Kelayakan Infrastruktur
+            Sistem Informasi Manajemen Sanitasi &amp; Kelayakan Infrastruktur
           </p>
         </div>
 
@@ -77,103 +224,260 @@ export default function LoginView({ onLoginSuccess }: LoginViewProps) {
           <div className="flex items-center justify-between border-b border-slate-800 pb-4 mb-6">
             <h2 className="text-base font-bold text-white flex items-center gap-2">
               <KeyRound className="w-4 h-4 text-blue-400" />
-              Autentikasi Petugas
+              {isInitialized === false ? 'Aktivasi Akun Administrator' : 'Autentikasi Petugas'}
             </h2>
-            <span className="text-[11px] text-slate-400 bg-slate-800 px-2 py-0.5 rounded font-mono">
-              v2.0 Clean
+            <span className="inline-flex items-center gap-1 text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded font-semibold">
+              <ShieldCheck className="w-3 h-3" /> Proteksi Aktif
             </span>
           </div>
 
-          {errorMessage && (
-            <div className="mb-5 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2.5 animate-in fade-in slide-in-from-top-1">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
-              <span>{errorMessage}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                Username / Akun Petugas
-              </label>
-              <div className="relative">
-                <User className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  required
-                  placeholder="Masukkan username"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                Kata Sandi (Password)
-              </label>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  placeholder="Masukkan password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full pl-10 pr-10 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="p-1 text-slate-400 hover:text-slate-200 absolute right-3 top-1/2 -translate-y-1/2"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="w-full mt-2 py-3 px-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-xl text-xs font-bold shadow-lg shadow-blue-600/30 transition transform active:scale-98 flex items-center justify-center gap-2 disabled:opacity-50"
-            >
-              {isLoading ? (
-                <span>Memverifikasi Akun...</span>
-              ) : (
-                <>
-                  <span>Masuk ke Dashboard Sanitasi</span>
-                  <ArrowRight className="w-4 h-4" />
-                </>
-              )}
-            </button>
-          </form>
-
-          {/* Quick Credential Hint / Helper Card */}
-          <div className="mt-6 pt-5 border-t border-slate-800">
-            <div className="bg-slate-950/80 border border-slate-800/80 p-3 rounded-xl flex items-center justify-between text-xs">
-              <div className="space-y-0.5">
-                <span className="text-[11px] font-semibold text-slate-400 block">Akun Akses Terdaftar:</span>
-                <div className="font-mono text-[11px] text-blue-300">
-                  user: <span className="font-bold text-white">sanitasi</span> | pass: <span className="font-bold text-white">sanitasi@2026</span>
-                </div>
+          {serverError ? (
+            <div className="space-y-4 text-center py-4">
+              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2.5 text-left">
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+                <span>{serverError}</span>
               </div>
               <button
                 type="button"
-                onClick={handleQuickFill}
-                className="px-2.5 py-1 bg-blue-500/10 hover:bg-blue-500/20 text-blue-400 border border-blue-500/30 rounded-lg text-[10px] font-semibold transition"
+                onClick={checkAuthStatus}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
               >
-                Isi Cepat
+                <RefreshCw className="w-3.5 h-3.5" /> Coba Hubungkan Ulang
               </button>
             </div>
-          </div>
+          ) : isInitialized === null ? (
+            <div className="py-10 text-center space-y-3">
+              <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto" />
+              <p className="text-xs text-slate-400">Memverifikasi modul keamanan server...</p>
+            </div>
+          ) : isInitialized === false ? (
+            /* First-Run Admin Claim Form (Only shown once if env secret & hash are not set yet) */
+            <form onSubmit={handleSetupSubmit} className="space-y-4">
+              <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/30 text-blue-200 text-[11px] leading-relaxed">
+                Sistem belum memiliki kredensial aktif. Buat akun administrator pertama Anda sekarang. Kata sandi akan dienkripsi di server.
+              </div>
+
+              {errorMessage && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+                  <span>{errorMessage}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Username Administrator
+                </label>
+                <div className="relative">
+                  <User className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    required
+                    autoComplete="username"
+                    spellCheck={false}
+                    placeholder="Contoh: sanitasi"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    className="w-full pl-10 pr-4 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Kata Sandi Baru (Minimal 8 Karakter)
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    autoComplete="new-password"
+                    placeholder="Kombinasi huruf dan angka/simbol"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full pl-10 pr-10 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="p-1 text-slate-400 hover:text-slate-200 absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer"
+                    aria-label="Tampilkan atau sembunyikan kata sandi"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+
+                {/* Password Strength Meter */}
+                {password.length > 0 && (
+                  <div className="mt-2 space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="text-slate-400">Kekuatan Kata Sandi:</span>
+                      <span
+                        className={`font-bold ${
+                          strength.score <= 1
+                            ? 'text-rose-400'
+                            : strength.score === 2
+                            ? 'text-amber-400'
+                            : 'text-emerald-400'
+                        }`}
+                      >
+                        {strength.label}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {[1, 2, 3, 4].map((level) => (
+                        <div
+                          key={level}
+                          className={`h-1 rounded-full transition-colors ${
+                            strength.score >= level
+                              ? strength.score <= 1
+                                ? 'bg-rose-500'
+                                : strength.score === 2
+                                ? 'bg-amber-500'
+                                : 'bg-emerald-500'
+                              : 'bg-slate-800'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-slate-400 pt-0.5">
+                      <span className={strength.checks.minLength ? 'text-emerald-400' : ''}>
+                        {strength.checks.minLength ? '✓' : '•'} Min. 8 karakter
+                      </span>
+                      <span className={strength.checks.hasLetter ? 'text-emerald-400' : ''}>
+                        {strength.checks.hasLetter ? '✓' : '•'} Huruf
+                      </span>
+                      <span className={strength.checks.hasNumberOrSymbol ? 'text-emerald-400' : ''}>
+                        {strength.checks.hasNumberOrSymbol ? '✓' : '•'} Angka / Simbol
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Konfirmasi Kata Sandi
+                </label>
+                <div className="relative">
+                  <CheckCircle2 className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    autoComplete="new-password"
+                    placeholder="Ulangi kata sandi baru"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    className="w-full pl-10 pr-4 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={isLoading}
+                className="w-full mt-2 py-3 px-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl text-xs font-bold shadow-lg shadow-emerald-600/30 transition transform active:scale-98 flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                {isLoading ? (
+                  <span>Mengaktifkan Keamanan...</span>
+                ) : (
+                  <>
+                    <span>Aktifkan &amp; Masuk ke Dashboard</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+            </form>
+          ) : (
+            /* Hardened Standard Login Form (No exposed credentials!) */
+            <form onSubmit={handleLoginSubmit} className="space-y-4">
+              {errorMessage && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+                  <div className="space-y-1">
+                    <span>{errorMessage}</span>
+                    {lockoutSeconds > 0 && (
+                      <div className="font-mono text-[11px] font-bold text-rose-200">
+                        Kunci keamanan aktif: {formatCountdown(lockoutSeconds)}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Username / Akun Petugas
+                </label>
+                <div className="relative">
+                  <User className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    required
+                    autoComplete="username"
+                    spellCheck={false}
+                    disabled={lockoutSeconds > 0}
+                    placeholder="Masukkan username petugas"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    className="w-full pl-10 pr-4 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition disabled:opacity-50"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Kata Sandi (Password)
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    autoComplete="current-password"
+                    disabled={lockoutSeconds > 0}
+                    placeholder="Masukkan kata sandi"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full pl-10 pr-10 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition disabled:opacity-50"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="p-1 text-slate-400 hover:text-slate-200 absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer"
+                    aria-label="Tampilkan atau sembunyikan kata sandi"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={isLoading || lockoutSeconds > 0}
+                className="w-full mt-2 py-3 px-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-xl text-xs font-bold shadow-lg shadow-blue-600/30 transition transform active:scale-98 flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                {isLoading ? (
+                  <span>Memverifikasi Kredensial...</span>
+                ) : lockoutSeconds > 0 ? (
+                  <span>Akses Dikunci ({formatCountdown(lockoutSeconds)})</span>
+                ) : (
+                  <>
+                    <span>Masuk ke Dashboard Sanitasi</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+            </form>
+          )}
         </div>
 
         {/* Security & Ownership Footer */}
         <div className="text-center mt-6 text-slate-500 text-[11px] space-y-1">
           <p className="flex items-center justify-center gap-1">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-            Sistem Keamanan Terintegrasi Dinas PUPR
+            Proteksi Brute-Force, Enkripsi Kredensial &amp; Sesi Token Terverifikasi
           </p>
           <p>© 2026 Bidang Cipta Karya • Server Backend Google Worksheet</p>
         </div>

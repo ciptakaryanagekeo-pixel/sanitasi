@@ -6,6 +6,7 @@ import WilayahView from './components/WilayahView';
 import MapView from './components/MapView';
 import LaporanView from './components/LaporanView';
 import LoginView from './components/LoginView';
+import type { AuthSession } from './components/LoginView';
 import {
   IdentitasWilayah,
   SaranaSanitasi,
@@ -16,17 +17,17 @@ import {
   getSavedSarana,
   saveSarana,
   calculateStats,
-  getSavedAuth,
-  saveAuth,
+  clearLegacyAuthStorage,
   fetchFromGoogleSheet,
   autoSyncToSheet,
   getSavedConfig,
 } from './services/googleSheets';
-import { CheckCircle2, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, ShieldCheck, LogOut, X } from 'lucide-react';
 
 export default function App() {
-  // Authentication State
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => getSavedAuth());
+  // Authentication State (held strictly in memory - never in localStorage/sessionStorage)
+  const [authSession, setAuthSession] = useState<AuthSession | null>(null);
+  const isAuthenticated = Boolean(authSession?.token);
 
   // Active Navigation Tab
   const [currentTab, setCurrentTab] = useState<string>('dashboard');
@@ -48,6 +49,9 @@ export default function App() {
   // Toast Notification
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  // Logout Confirmation Modal
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState<boolean>(false);
+
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => {
@@ -64,6 +68,11 @@ export default function App() {
     saveSarana(saranaList);
   }, [saranaList]);
 
+  // Purge any legacy client-side auth storage on startup
+  useEffect(() => {
+    clearLegacyAuthStorage();
+  }, []);
+
   // Auto-pull from embedded Google Sheet URL on startup if available
   useEffect(() => {
     const config = getSavedConfig();
@@ -76,6 +85,49 @@ export default function App() {
       });
     }
   }, [isAuthenticated]);
+
+  // Enforce 30-minute inactivity timeout and hard token expiration
+  useEffect(() => {
+    if (!authSession) return;
+
+    const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+    let idleTimer: ReturnType<typeof setTimeout>;
+
+    const expireSession = (reason: string) => {
+      const tokenToRevoke = authSession.token;
+      setAuthSession(null);
+      setShowLogoutConfirm(false);
+      setCurrentTab('dashboard');
+      setSelectedSaranaDetail(null);
+      showToast(reason);
+      fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tokenToRevoke}` },
+      }).catch(() => {});
+    };
+
+    const resetIdleTimer = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        expireSession('Sesi berakhir otomatis karena tidak ada aktivitas selama 30 menit.');
+      }, IDLE_TIMEOUT_MS);
+    };
+
+    const remainingMs = Math.max(1000, authSession.expiresAt - Date.now());
+    const expiryTimer = setTimeout(() => {
+      expireSession('Masa berlaku sesi keamanan telah habis. Silakan login kembali.');
+    }, remainingMs);
+
+    const events = ['mousedown', 'keydown', 'touchstart', 'scroll'] as const;
+    events.forEach((evt) => window.addEventListener(evt, resetIdleTimer, { passive: true }));
+    resetIdleTimer();
+
+    return () => {
+      clearTimeout(idleTimer);
+      clearTimeout(expiryTimer);
+      events.forEach((evt) => window.removeEventListener(evt, resetIdleTimer));
+    };
+  }, [authSession]);
 
   // Background Auto-sync dispatcher
   const triggerAutoSync = (updatedWilayah: IdentitasWilayah[], updatedSarana: SaranaSanitasi[]) => {
@@ -96,17 +148,27 @@ export default function App() {
   }, [wilayahList, saranaList, selectedKecamatan, selectedDesa]);
 
   // Auth handlers
-  const handleLoginSuccess = () => {
-    setIsAuthenticated(true);
-    saveAuth(true);
-    showToast('Selamat datang, Petugas Sanitasi Cipta Karya!');
+  const handleLoginSuccess = (session: AuthSession) => {
+    setAuthSession(session);
+    showToast(`Selamat datang, ${session.username}!`);
   };
 
   const handleLogout = () => {
-    if (confirm('Apakah Anda yakin ingin keluar dari sistem?')) {
-      setIsAuthenticated(false);
-      saveAuth(false);
-      showToast('Anda telah keluar dari sistem.');
+    setShowLogoutConfirm(true);
+  };
+
+  const confirmLogout = () => {
+    const tokenToRevoke = authSession?.token;
+    setShowLogoutConfirm(false);
+    setAuthSession(null);
+    setCurrentTab('dashboard');
+    setSelectedSaranaDetail(null);
+    showToast('Anda telah keluar dari sistem.');
+    if (tokenToRevoke) {
+      fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tokenToRevoke}` },
+      }).catch(() => {});
     }
   };
 
@@ -192,6 +254,7 @@ export default function App() {
         onOpenAddSarana={handleOpenAddSaranaModal}
         onLogout={handleLogout}
         isAutoSyncing={isAutoSyncing}
+        username={authSession?.username}
       />
 
       {/* Main Content Area */}
@@ -276,6 +339,7 @@ export default function App() {
             </span>
             <span>•</span>
             <button
+              type="button"
               onClick={handleLogout}
               className="hover:text-rose-600 font-medium cursor-pointer"
             >
@@ -284,6 +348,61 @@ export default function App() {
           </div>
         </div>
       </footer>
+
+      {/* Logout Confirmation Modal (Works reliably inside iframes without native confirm()) */}
+      {showLogoutConfirm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="logout-dialog-title"
+        >
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95">
+            <div className="flex items-start justify-between mb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
+                  <LogOut className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id="logout-dialog-title" className="text-base font-bold text-slate-900">
+                    Keluar dari Sistem?
+                  </h3>
+                  <p className="text-xs text-slate-500">Sesi petugas akan diakhiri.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowLogoutConfirm(false)}
+                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 cursor-pointer"
+                aria-label="Tutup"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 mb-5 leading-relaxed">
+              Apakah Anda yakin ingin keluar dari aplikasi <b>SIM-SANITASI CK</b>? Data yang tersimpan di Google Sheet dan browser tetap aman.
+            </p>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowLogoutConfirm(false)}
+                className="px-4 py-2 border border-slate-300 text-slate-700 rounded-lg text-xs font-semibold hover:bg-slate-50 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={confirmLogout}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold shadow-sm flex items-center gap-1.5 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" /> Ya, Keluar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

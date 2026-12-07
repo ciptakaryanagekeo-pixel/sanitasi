@@ -10,6 +10,8 @@ export type KondisiSarana = 'Baik' | 'Rusak Ringan' | 'Rusak Berat';
 
 export type StatusKeberfungsian = 'Berfungsi' | 'Tidak Berfungsi';
 
+export type StatusBantuan = 'Sudah Menerima' | 'Belum Menerima';
+
 export interface IdentitasWilayah {
   id: string;
   kecamatan: string;
@@ -26,6 +28,7 @@ export interface SaranaSanitasi {
   namaPemilik: string;
   nik?: string;
   noHp?: string;
+  jumlahKK?: number; // Jumlah Kepala Keluarga (default 1)
   jumlahPengguna: number; // Jumlah jiwa
   alamatLengkap: string;
   kecamatan: string;
@@ -33,6 +36,7 @@ export interface SaranaSanitasi {
   dusun: string;
   jenisSarana: JenisSarana;
   memilikiSepticTank: boolean;
+  statusBantuan?: StatusBantuan;
   latitude: number;
   longitude: number;
   kondisi: KondisiSarana;
@@ -48,6 +52,10 @@ export interface SaranaSanitasi {
 export interface DashboardStats {
   totalRumah: number;
   totalKK: number;
+  rumahSudahBantuan: number;
+  rumahBelumBantuan: number;
+  kkSudahBantuan: number;
+  kkBelumBantuan: number;
   totalSarana: number;
   berfungsi: number;
   rusak: number;

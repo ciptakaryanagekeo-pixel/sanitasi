@@ -1,13 +1,14 @@
 import Papa from 'papaparse';
-import { IdentitasWilayah, SaranaSanitasi, GoogleSheetConfig, DashboardStats, JenisSarana, KondisiSarana, StatusKeberfungsian } from '../types/sanitasi';
+import { IdentitasWilayah, SaranaSanitasi, GoogleSheetConfig, DashboardStats, JenisSarana, KondisiSarana, StatusKeberfungsian, StatusBantuan } from '../types/sanitasi';
 import { INITIAL_WILAYAH, INITIAL_SARANA } from '../data/initialData';
 import { TARGET_GOOGLE_SHEET_URL, TARGET_APPS_SCRIPT_URL, AUTO_SYNC_ON_STARTUP } from '../config/sheetConfig';
+import { sanitizeImageUrl, sanitizeCsvCell, sanitizePlainText } from './security';
 
 const STORAGE_KEYS = {
   WILAYAH: 'sim_sanitasi_wilayah_clean_v2',
   SARANA: 'sim_sanitasi_sarana_clean_v2',
   CONFIG: 'sim_sanitasi_gsheet_config_v2',
-  AUTH: 'sim_sanitasi_auth_session_v2',
+  LEGACY_AUTH: 'sim_sanitasi_auth_session_v2',
 };
 
 // Default Google Sheet Config from sheetConfig.ts
@@ -18,24 +19,12 @@ export const DEFAULT_CONFIG: GoogleSheetConfig = {
   status: TARGET_GOOGLE_SHEET_URL ? 'connected' : 'disconnected',
 };
 
-// Check Auth Session
-export function getSavedAuth(): boolean {
+// Purge any legacy client-side auth flag from localStorage
+export function clearLegacyAuthStorage(): void {
   try {
-    return localStorage.getItem(STORAGE_KEYS.AUTH) === 'true';
+    localStorage.removeItem(STORAGE_KEYS.LEGACY_AUTH);
   } catch {
-    return false;
-  }
-}
-
-export function saveAuth(isAuthenticated: boolean): void {
-  try {
-    if (isAuthenticated) {
-      localStorage.setItem(STORAGE_KEYS.AUTH, 'true');
-    } else {
-      localStorage.removeItem(STORAGE_KEYS.AUTH);
-    }
-  } catch (e) {
-    console.error('Failed to save auth to localStorage', e);
+    // ignore storage errors
   }
 }
 
@@ -123,6 +112,17 @@ export function saveConfig(config: GoogleSheetConfig): void {
   }
 }
 
+// Helper to determine if a SaranaSanitasi record has received government/program assistance
+export function isSudahMenerimaBantuan(s: SaranaSanitasi): boolean {
+  if (s.statusBantuan === 'Belum Menerima') return false;
+  if (s.statusBantuan === 'Sudah Menerima') return true;
+  const dana = (s.sumberDana || '').toLowerCase();
+  if (dana.includes('belum') || dana.includes('tidak') || dana.includes('swadaya')) {
+    return false;
+  }
+  return true;
+}
+
 // Calculate Dashboard Stats based on filters
 export function calculateStats(
   wilayahList: IdentitasWilayah[],
@@ -142,8 +142,33 @@ export function calculateStats(
     return true;
   });
 
-  const totalRumah = filteredWilayah.reduce((acc, curr) => acc + (Number(curr.jumlahRumah) || 0), 0);
-  const totalKK = filteredWilayah.reduce((acc, curr) => acc + (Number(curr.jumlahKK) || 0), 0);
+  const wilayahRumah = filteredWilayah.reduce((acc, curr) => acc + (Number(curr.jumlahRumah) || 0), 0);
+  const wilayahKK = filteredWilayah.reduce((acc, curr) => acc + (Number(curr.jumlahKK) || 0), 0);
+
+  const assistedSarana = filteredSarana.filter((s) => isSudahMenerimaBantuan(s));
+  const unassistedSarana = filteredSarana.filter((s) => !isSudahMenerimaBantuan(s));
+
+  const rumahSudahBantuan = assistedSarana.length;
+  const rumahBelumSurveyed = unassistedSarana.length;
+  const totalRumah =
+    wilayahRumah > 0
+      ? Math.max(wilayahRumah, rumahSudahBantuan + rumahBelumSurveyed)
+      : rumahSudahBantuan + rumahBelumSurveyed;
+  const rumahBelumBantuan =
+    wilayahRumah > 0
+      ? Math.max(0, totalRumah - rumahSudahBantuan)
+      : rumahBelumSurveyed;
+
+  const kkSudahBantuan = assistedSarana.reduce((acc, s) => acc + (Number(s.jumlahKK) || 1), 0);
+  const kkBelumSurveyed = unassistedSarana.reduce((acc, s) => acc + (Number(s.jumlahKK) || 1), 0);
+  const totalKK =
+    wilayahKK > 0
+      ? Math.max(wilayahKK, kkSudahBantuan + kkBelumSurveyed)
+      : kkSudahBantuan + kkBelumSurveyed;
+  const kkBelumBantuan =
+    wilayahKK > 0
+      ? Math.max(0, totalKK - kkSudahBantuan)
+      : kkBelumSurveyed;
 
   const totalSarana = filteredSarana.length;
   const berfungsi = filteredSarana.filter((s) => s.status === 'Berfungsi').length;
@@ -158,6 +183,10 @@ export function calculateStats(
   return {
     totalRumah,
     totalKK,
+    rumahSudahBantuan,
+    rumahBelumBantuan,
+    kkSudahBantuan,
+    kkBelumBantuan,
     totalSarana,
     berfungsi,
     rusak,
@@ -247,28 +276,39 @@ export async function fetchFromGoogleSheet(sheetUrl: string): Promise<{
         }
       }
 
+      const sumberDanaVal = getVal(['sumber dana', 'dana', 'program', 'sumber_dana']) || 'DAK Sanitasi';
+      const bantuanRaw = getVal(['status bantuan', 'bantuan', 'status_bantuan', 'penerima bantuan']).toLowerCase();
+      let statusBantuan: StatusBantuan = 'Sudah Menerima';
+      if (bantuanRaw.includes('belum') || bantuanRaw.includes('tidak')) {
+        statusBantuan = 'Belum Menerima';
+      } else if (!bantuanRaw && (sumberDanaVal.toLowerCase().includes('belum') || sumberDanaVal.toLowerCase().includes('swadaya'))) {
+        statusBantuan = 'Belum Menerima';
+      }
+
       parsedSarana.push({
         id: `gsheet-srn-${idx + 1}`,
-        namaPemilik: nama,
-        nik: getVal(['nik', 'no ktp']),
-        noHp: getVal(['no hp', 'telepon', 'nohp', 'no_hp']),
+        namaPemilik: sanitizePlainText(nama, 150),
+        nik: sanitizePlainText(getVal(['nik', 'no ktp']), 32),
+        noHp: sanitizePlainText(getVal(['no hp', 'telepon', 'nohp', 'no_hp']), 32),
+        jumlahKK: parseInt(getVal(['jumlah kk', 'kk', 'jml kk', 'jumlah_kk']) || '1', 10) || 1,
         jumlahPengguna: parseInt(getVal(['jumlah pengguna', 'jiwa', 'pengguna', 'jml jiwa']) || '4', 10),
-        alamatLengkap: getVal(['alamat', 'alamat lengkap', 'alamat_lengkap']),
-        kecamatan: getVal(['kecamatan']) || 'Aesesa',
-        desaKelurahan: getVal(['desa', 'kelurahan', 'desa/kelurahan', 'desa_kelurahan']) || 'Danga',
-        dusun: getVal(['dusun']) || 'Dusun I',
+        alamatLengkap: sanitizePlainText(getVal(['alamat', 'alamat lengkap', 'alamat_lengkap']), 250),
+        kecamatan: sanitizePlainText(getVal(['kecamatan']) || 'Aesesa', 100),
+        desaKelurahan: sanitizePlainText(getVal(['desa', 'kelurahan', 'desa/kelurahan', 'desa_kelurahan']) || 'Danga', 100),
+        dusun: sanitizePlainText(getVal(['dusun']) || 'Dusun I', 100),
         jenisSarana: jenis,
         memilikiSepticTank: septicRaw.toLowerCase().includes('ya') || septicRaw.toLowerCase().includes('ada') || septicRaw.toLowerCase().includes('true') || jenis.toLowerCase().includes('septic'),
+        statusBantuan,
         latitude: isNaN(lat) ? -8.5724 : lat,
         longitude: isNaN(lng) ? 121.2891 : lng,
         kondisi: (kondisiRaw.includes('Berat') ? 'Rusak Berat' : kondisiRaw.includes('Ringan') ? 'Rusak Ringan' : 'Baik') as KondisiSarana,
         status: (statusRaw.toLowerCase().includes('tidak') ? 'Tidak Berfungsi' : 'Berfungsi') as StatusKeberfungsian,
-        fotoUrl: getVal(['foto', 'foto url', 'link foto', 'foto_url']),
-        sumberDana: getVal(['sumber dana', 'dana', 'program', 'sumber_dana']) || 'DAK Sanitasi',
+        fotoUrl: sanitizeImageUrl(getVal(['foto', 'foto url', 'link foto', 'foto_url'])),
+        sumberDana: sanitizePlainText(sumberDanaVal, 100),
         tahunPembangunan: parseInt(getVal(['tahun', 'tahun pembangunan']) || '2024', 10),
-        keteranganKerusakan: getVal(['keterangan', 'kerusakan', 'catatan']),
-        tanggalSurvey: getVal(['tanggal', 'tgl survey', 'tanggal survey']) || new Date().toISOString().split('T')[0],
-        surveyor: getVal(['surveyor', 'petugas', 'tfl']) || 'Petugas Cipta Karya',
+        keteranganKerusakan: sanitizePlainText(getVal(['keterangan', 'kerusakan', 'catatan']), 400),
+        tanggalSurvey: sanitizePlainText(getVal(['tanggal', 'tgl survey', 'tanggal survey']) || new Date().toISOString().split('T')[0], 32),
+        surveyor: sanitizePlainText(getVal(['surveyor', 'petugas', 'tfl']) || 'Petugas Cipta Karya', 100),
       });
     });
 
@@ -387,8 +427,8 @@ function doPost(e) {
       sheetSarana.clearContents();
       // Header
       var headers = [
-        'ID', 'Nama Pemilik', 'NIK', 'No HP', 'Jumlah Jiwa', 'Alamat Lengkap',
-        'Kecamatan', 'Desa/Kelurahan', 'Dusun', 'Jenis Sarana', 'Septic Tank',
+        'ID', 'Nama Pemilik', 'NIK', 'No HP', 'Jumlah KK', 'Jumlah Jiwa', 'Alamat Lengkap',
+        'Kecamatan', 'Desa/Kelurahan', 'Dusun', 'Jenis Sarana', 'Septic Tank', 'Status Bantuan',
         'Latitude', 'Longitude', 'Kondisi', 'Status', 'Foto URL',
         'Sumber Dana', 'Tahun', 'Keterangan Kerusakan', 'Tanggal Survey', 'Surveyor'
       ];
@@ -400,6 +440,7 @@ function doPost(e) {
           s.namaPemilik || '',
           s.nik || '',
           s.noHp || '',
+          s.jumlahKK || 1,
           s.jumlahPengguna || 0,
           s.alamatLengkap || '',
           s.kecamatan || '',
@@ -407,6 +448,7 @@ function doPost(e) {
           s.dusun || '',
           s.jenisSarana || '',
           s.memilikiSepticTank ? 'Ya' : 'Tidak',
+          s.statusBantuan || 'Sudah Menerima',
           s.latitude || 0,
           s.longitude || 0,
           s.kondisi || '',
@@ -465,9 +507,16 @@ function doGet() {
 }
 `;
 
-// Export functions for CSV download
+// Export functions for CSV download (with formula injection protection)
 export function exportToCSV(filename: string, rows: Record<string, unknown>[]): void {
-  const csv = Papa.unparse(rows);
+  const safeRows = rows.map((row) => {
+    const sanitized: Record<string, string | number> = {};
+    for (const [key, val] of Object.entries(row)) {
+      sanitized[key] = sanitizeCsvCell(val);
+    }
+    return sanitized;
+  });
+  const csv = Papa.unparse(safeRows);
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -476,4 +525,5 @@ export function exportToCSV(filename: string, rows: Record<string, unknown>[]): 
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }

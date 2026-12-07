@@ -27,3 +27,10 @@ export const TARGET_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycb
  * Opsi otomatis menarik data saat aplikasi pertama kali dibuka (true / false)
  */
 export const AUTO_SYNC_ON_STARTUP = true;
+
+/**
+ * Link Aplikasi Web Pengarsipan (Berjalan di tab/dashboard sendiri)
+ */
+export const ARCHIVE_WEB_APP_URL =
+  'https://script.google.com/macros/s/AKfycbyci6Vbpw_uICrRIqZmBuZEhm7GRHpX_ZTrBj2i2o6cShzKGLbXBE9XLIRVn2YiT08b/exec';
+
