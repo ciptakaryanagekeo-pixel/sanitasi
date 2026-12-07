@@ -261,6 +261,10 @@ async function startServer(): Promise<void> {
   app.use(securityHeadersMiddleware);
   app.use('/api', apiRateLimitMiddleware);
   app.use('/api', express.json({ limit: '128kb' }));
+  app.use('/api/auth', (_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
 
   // Healthcheck
   app.get('/api/health', (_req: Request, res: Response) => {

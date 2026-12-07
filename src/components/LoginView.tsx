@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Lock,
   User,
@@ -14,7 +14,12 @@ import {
   CheckCircle2,
   RefreshCw,
 } from 'lucide-react';
-import { evaluatePasswordStrength } from '../services/security';
+import {
+  evaluatePasswordStrength,
+  hasStaticVaultCredential,
+  setupStaticVaultCredential,
+  verifyStaticVaultCredential,
+} from '../services/security';
 
 export interface AuthSession {
   token: string;
@@ -34,32 +39,70 @@ export default function LoginView({ onLoginSuccess }: LoginViewProps) {
   const [errorMessage, setErrorMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
-  // Server auth initialization state: null = checking, true = login mode, false = first-run admin setup
+  // Auth mode: 'server' (Express / Cloudflare Edge) or 'static' (static dist without backend API)
+  const [authMode, setAuthMode] = useState<'server' | 'static'>('server');
   const [isInitialized, setIsInitialized] = useState<boolean | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
   const [lockoutSeconds, setLockoutSeconds] = useState<number>(0);
 
-  const checkAuthStatus = async () => {
+  const checkAuthStatus = useCallback(async () => {
     setServerError(null);
     setIsInitialized(null);
-    try {
-      const res = await fetch('/api/auth/status', {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-      });
-      if (!res.ok) {
-        throw new Error('Status server autentikasi tidak merespons.');
+
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        const res = await fetch('/api/auth/status', {
+          method: 'GET',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+        });
+
+        const contentType = res.headers.get('content-type') || '';
+
+        // Static hosting (e.g. Cloudflare Pages without env vars or vite preview returning index.html/404)
+        if (res.status === 404 || (res.ok && !contentType.includes('application/json'))) {
+          setAuthMode('static');
+          setIsInitialized(hasStaticVaultCredential());
+          return;
+        }
+
+        if (!res.ok) {
+          if (attempt < maxAttempts && (res.status >= 500 || res.status === 429)) {
+            await new Promise((r) => setTimeout(r, 700 * attempt));
+            continue;
+          }
+          throw new Error(`HTTP ${res.status}`);
+        }
+
+        const data = (await res.json()) as {
+          initialized: boolean;
+          staticFallback?: boolean;
+        };
+
+        if (data.staticFallback) {
+          setAuthMode('static');
+          setIsInitialized(hasStaticVaultCredential());
+          return;
+        }
+
+        setAuthMode('server');
+        setIsInitialized(Boolean(data.initialized));
+        return;
+      } catch {
+        if (attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 700 * attempt));
+          continue;
+        }
+        setServerError('Tidak dapat terhubung ke server keamanan autentikasi.');
       }
-      const data = (await res.json()) as { initialized: boolean };
-      setIsInitialized(Boolean(data.initialized));
-    } catch {
-      setServerError('Tidak dapat terhubung ke server keamanan autentikasi.');
     }
-  };
+  }, []);
 
   useEffect(() => {
     checkAuthStatus();
-  }, []);
+  }, [checkAuthStatus]);
 
   // Countdown timer when rate-limited / locked out
   useEffect(() => {
@@ -80,8 +123,29 @@ export default function LoginView({ onLoginSuccess }: LoginViewProps) {
     setIsLoading(true);
 
     try {
+      if (authMode === 'static') {
+        const result = await verifyStaticVaultCredential(username.trim(), password);
+        if (!result.ok || !result.token) {
+          if (result.retryAfterSeconds) {
+            setLockoutSeconds(result.retryAfterSeconds);
+          }
+          setErrorMessage(result.error || 'Username atau kata sandi salah.');
+          setIsLoading(false);
+          return;
+        }
+        setPassword('');
+        onLoginSuccess({
+          token: result.token,
+          username: result.username || username.trim(),
+          expiresAt: result.expiresAt || Date.now() + 2 * 60 * 60 * 1000,
+        });
+        return;
+      }
+
       const res = await fetch('/api/auth/login', {
         method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
@@ -133,7 +197,7 @@ export default function LoginView({ onLoginSuccess }: LoginViewProps) {
     }
 
     if (!strength.valid) {
-      setErrorMessage('Kata sandi minimal 8 karakter dan wajib mengandung huruf serta angka atau simbol.');
+      setErrorMessage('Kata sandi minimal 8 karakter dan wajib mengandung kombinasi huruf serta angka atau simbol.');
       return;
     }
 
@@ -144,8 +208,18 @@ export default function LoginView({ onLoginSuccess }: LoginViewProps) {
 
     setIsLoading(true);
     try {
+      if (authMode === 'static') {
+        const session = await setupStaticVaultCredential(trimmedUser, password);
+        setPassword('');
+        setConfirmPassword('');
+        onLoginSuccess(session);
+        return;
+      }
+
       const res = await fetch('/api/auth/setup', {
         method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
@@ -248,13 +322,13 @@ export default function LoginView({ onLoginSuccess }: LoginViewProps) {
           ) : isInitialized === null ? (
             <div className="py-10 text-center space-y-3">
               <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto" />
-              <p className="text-xs text-slate-400">Memverifikasi modul keamanan server...</p>
+              <p className="text-xs text-slate-400">Memverifikasi modul keamanan...</p>
             </div>
           ) : isInitialized === false ? (
-            /* First-Run Admin Claim Form (Only shown once if env secret & hash are not set yet) */
+            /* First-Run Admin Claim Form */
             <form onSubmit={handleSetupSubmit} className="space-y-4">
               <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/30 text-blue-200 text-[11px] leading-relaxed">
-                Sistem belum memiliki kredensial aktif. Buat akun administrator pertama Anda sekarang. Kata sandi akan dienkripsi di server.
+                Buat akun administrator pertama untuk mengamankan sistem. Kata sandi akan dienkripsi dengan hashing kriptografis.
               </div>
 
               {errorMessage && (
@@ -390,7 +464,7 @@ export default function LoginView({ onLoginSuccess }: LoginViewProps) {
               </button>
             </form>
           ) : (
-            /* Hardened Standard Login Form (No exposed credentials!) */
+            /* Hardened Standard Login Form */
             <form onSubmit={handleLoginSubmit} className="space-y-4">
               {errorMessage && (
                 <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2.5">
