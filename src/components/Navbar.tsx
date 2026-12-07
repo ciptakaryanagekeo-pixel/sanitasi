@@ -15,8 +15,18 @@ import {
   Archive,
   ExternalLink,
   KeyRound,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react';
 import { ARCHIVE_WEB_APP_URL } from '../config/sheetConfig';
+
+export const NAV_ITEMS = [
+  { id: 'dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: LayoutDashboard },
+  { id: 'sarana', label: 'Data Sarana & Kerusakan', shortLabel: 'Sarana', icon: Layers },
+  { id: 'wilayah', label: 'Identitas Wilayah', shortLabel: 'Wilayah', icon: Building2 },
+  { id: 'peta', label: 'Peta Spasial GIS', shortLabel: 'Peta GIS', icon: MapPin },
+  { id: 'laporan', label: 'Rekapitulasi Laporan', shortLabel: 'Laporan', icon: FileText },
+] as const;
 
 interface NavbarProps {
   currentTab: string;
@@ -38,14 +48,9 @@ export default function Navbar({
   onOpenChangePassword,
 }: NavbarProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [isCollapsed, setIsCollapsed] = useState(false);
 
-  const navItems = [
-    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'sarana', label: 'Data Sarana & Kerusakan', icon: Layers },
-    { id: 'wilayah', label: 'Identitas Wilayah', icon: Building2 },
-    { id: 'peta', label: 'Peta Spasial GIS', icon: MapPin },
-    { id: 'laporan', label: 'Rekapitulasi Laporan', icon: FileText },
-  ];
+  const activeNav = NAV_ITEMS.find((item) => item.id === currentTab) ?? NAV_ITEMS[0];
 
   const handleNavClick = (id: string) => {
     onTabChange(id);
@@ -53,93 +58,376 @@ export default function Navbar({
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-xs">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16">
-          {/* Brand Logo & Name */}
-          <div className="flex items-center gap-3 cursor-pointer" onClick={() => handleNavClick('dashboard')}>
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-700 to-indigo-600 text-white flex items-center justify-center shadow-md shadow-blue-500/20">
-              <Droplets className="w-6 h-6" />
+    <>
+      {/* Mobile & Tablet Top Bar */}
+      <header className="lg:hidden sticky top-0 z-40 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200 px-3 sm:px-4 flex items-center justify-between gap-2 print:hidden">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className="p-2 -ml-1 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition cursor-pointer shrink-0"
+            aria-label="Buka menu navigasi"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleNavClick('dashboard')}
+            className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
+          >
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-blue-700 to-indigo-600 text-white flex items-center justify-center shadow-xs shrink-0">
+              <Droplets className="w-4 h-4" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-extrabold text-slate-900 text-base sm:text-lg tracking-tight">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="font-extrabold text-slate-900 text-sm tracking-tight whitespace-nowrap">
                   SIM-SANITASI
                 </span>
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-800">
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-800 shrink-0">
                   CK
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 font-medium hidden sm:block">
-                Bidang Cipta Karya • Dinas PUPR
+              <p className="text-[11px] text-slate-500 font-medium truncate sm:hidden">
+                {activeNav.shortLabel}
+              </p>
+              <p className="text-[11px] text-slate-500 font-medium truncate hidden sm:block">
+                {activeNav.label}
               </p>
             </div>
-          </div>
+          </button>
+        </div>
 
-          {/* Desktop Navigation Tabs */}
-          <nav className="hidden lg:flex items-center gap-1">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = currentTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => handleNavClick(item.id)}
-                  className={`px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
-                    isActive
-                      ? 'bg-blue-50 text-blue-700 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                  }`}
-                >
-                  <Icon className="w-4 h-4" />
-                  {item.label}
-                </button>
-              );
-            })}
-          </nav>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenAddSarana}
+            className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-xs whitespace-nowrap cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Input Data</span>
+          </button>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="p-2 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+            title="Keluar dari Sistem (Logout)"
+            aria-label="Keluar dari Sistem (Logout)"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
+      </header>
 
-          {/* Quick Actions & User Profile */}
-          <div className="hidden sm:flex items-center gap-3">
-            {/* Auto-Sync Live Indicator */}
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold" title="Setiap data yang diinput otomatis terkirim langsung ke Google Sheet">
-              <span className={`w-2 h-2 rounded-full bg-emerald-500 ${isAutoSyncing ? 'animate-ping' : ''}`} />
-              <span className="hidden md:inline">Auto-Sync Sheet</span>
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+      {/* Mobile Slide-Over Vertical Drawer */}
+      {mobileMenuOpen && (
+        <div className="lg:hidden fixed inset-0 z-50 flex print:hidden" role="dialog" aria-modal="true" aria-label="Menu Navigasi">
+          <div
+            className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative z-10 w-72 max-w-[85vw] h-full bg-white border-r border-slate-200 shadow-2xl flex flex-col">
+            {/* Drawer Brand Header */}
+            <div className="h-14 px-4 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-700 to-indigo-600 text-white flex items-center justify-center shadow-sm shrink-0">
+                  <Droplets className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-extrabold text-slate-900 text-sm tracking-tight whitespace-nowrap">
+                      SIM-SANITASI
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-800">
+                      CK
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 font-medium truncate">
+                    Bidang Cipta Karya · Dinas PUPR
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 cursor-pointer"
+                aria-label="Tutup menu"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
 
-            {/* Portal Pengarsipan Link Button */}
-            <a
-              href={ARCHIVE_WEB_APP_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-3 py-1.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm shadow-amber-500/20 transition transform hover:-translate-y-0.5 active:scale-95"
-              title="Buka Aplikasi Web Pengarsipan (Tab Baru)"
-            >
-              <Archive className="w-3.5 h-3.5" />
-              <span>Arsip CK</span>
-              <ExternalLink className="w-3 h-3 opacity-85" />
-            </a>
-
-            {/* Quick Add Button */}
-            <button
-              onClick={onOpenAddSarana}
-              className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm transition transform active:scale-95 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Input Data</span>
-            </button>
-
-            {/* User Badge & Logout */}
-            <div className="flex items-center pl-2 border-l border-slate-200 gap-1.5">
-              <div className="hidden xl:flex items-center gap-1 px-2.5 py-1 bg-slate-100 rounded-lg text-[11px] font-semibold text-slate-700">
-                <UserCheck className="w-3.5 h-3.5 text-blue-600" />
-                <span>{username}</span>
+            {/* Drawer Vertical Tabs & Actions */}
+            <div className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+              <div>
+                <p className="px-3 mb-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Menu Utama
+                </p>
+                <nav className="space-y-1" role="tablist" aria-orientation="vertical">
+                  {NAV_ITEMS.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = currentTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        onClick={() => handleNavClick(item.id)}
+                        className={`w-full px-3 py-2.5 rounded-xl text-[13px] flex items-center gap-3 transition text-left cursor-pointer ${
+                          isActive
+                            ? 'bg-blue-50 text-blue-700 font-semibold border border-blue-200/80 shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80 font-medium border border-transparent'
+                        }`}
+                      >
+                        <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-blue-600' : 'text-slate-400'}`} />
+                        <span className="whitespace-nowrap truncate">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </nav>
               </div>
+
+              <div>
+                <p className="px-3 mb-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Aksi Cepat & Portal
+                </p>
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onOpenAddSarana();
+                    }}
+                    className="w-full py-2.5 px-3 rounded-xl text-xs font-semibold flex items-center gap-2.5 bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition cursor-pointer whitespace-nowrap"
+                  >
+                    <Plus className="w-4 h-4 shrink-0" />
+                    <span>Input Sarana Sanitasi</span>
+                  </button>
+
+                  <a
+                    href={ARCHIVE_WEB_APP_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="w-full py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-between gap-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-white shadow-xs transition whitespace-nowrap"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Archive className="w-4 h-4 shrink-0" />
+                      <span>Aplikasi Pengarsipan</span>
+                    </span>
+                    <ExternalLink className="w-3.5 h-3.5 opacity-90 shrink-0" />
+                  </a>
+                </div>
+              </div>
+            </div>
+
+            {/* Drawer Footer Account & Sync */}
+            <div className="p-3 border-t border-slate-200 bg-slate-50/80 space-y-2.5 shrink-0">
+              <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+                <span className="flex items-center gap-2">
+                  <span className={`w-2 h-2 rounded-full bg-emerald-500 shrink-0 ${isAutoSyncing ? 'animate-ping' : ''}`} />
+                  <span>Auto-Sync Sheet</span>
+                </span>
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-xl p-2.5 space-y-2">
+                <div className="flex items-center gap-2 px-1">
+                  <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                    <UserCheck className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                      Petugas Aktif
+                    </p>
+                    <p className="text-xs font-bold text-slate-800 truncate">{username}</p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-100">
+                  {onOpenChangePassword && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        onOpenChangePassword();
+                      }}
+                      className="py-1.5 px-2 rounded-lg text-[11px] font-semibold text-slate-700 hover:text-blue-700 hover:bg-blue-50 flex items-center justify-center gap-1 transition cursor-pointer whitespace-nowrap"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      <span>Ubah Sandi</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onLogout();
+                    }}
+                    className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold text-rose-600 hover:bg-rose-50 flex items-center justify-center gap-1 transition cursor-pointer whitespace-nowrap ${
+                      onOpenChangePassword ? '' : 'col-span-2'
+                    }`}
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Logout</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Desktop Vertical Tab Sidebar */}
+      <aside
+        className={`hidden lg:flex lg:flex-col lg:sticky lg:top-0 lg:h-screen bg-white border-r border-slate-200 shrink-0 transition-all duration-200 print:hidden ${
+          isCollapsed ? 'w-[78px]' : 'w-[268px]'
+        }`}
+      >
+        {/* Sidebar Brand Header */}
+        <div
+          className={`h-16 border-b border-slate-200 flex items-center shrink-0 ${
+            isCollapsed ? 'justify-center px-2' : 'justify-between px-4 gap-2'
+          }`}
+        >
+          {!isCollapsed && (
+            <button
+              type="button"
+              onClick={() => handleNavClick('dashboard')}
+              className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
+            >
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-700 to-indigo-600 text-white flex items-center justify-center shadow-sm shadow-blue-500/20 shrink-0">
+                <Droplets className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-extrabold text-slate-900 text-[15px] tracking-tight whitespace-nowrap">
+                    SIM-SANITASI
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-800 shrink-0">
+                    CK
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 font-medium truncate">
+                  Bidang Cipta Karya · Dinas PUPR
+                </p>
+              </div>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setIsCollapsed((prev) => !prev)}
+            className="p-2 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition cursor-pointer shrink-0"
+            title={isCollapsed ? 'Perluas Menu Vertikal' : 'Ciutkan Menu Vertikal'}
+            aria-label={isCollapsed ? 'Perluas Menu Vertikal' : 'Ciutkan Menu Vertikal'}
+          >
+            {isCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+          </button>
+        </div>
+
+        {/* Vertical Navigation Tabs & Actions */}
+        <div className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
+          <div>
+            {!isCollapsed && (
+              <p className="px-3 mb-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Menu Utama
+              </p>
+            )}
+            <nav className="space-y-1" role="tablist" aria-orientation="vertical" aria-label="Navigasi Utama">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const isActive = currentTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => handleNavClick(item.id)}
+                    title={isCollapsed ? item.label : undefined}
+                    className={`relative w-full rounded-xl text-[13px] flex items-center transition cursor-pointer ${
+                      isCollapsed ? 'justify-center px-2 py-2.5' : 'px-3 py-2.5 gap-3 text-left'
+                    } ${
+                      isActive
+                        ? 'bg-blue-50 text-blue-700 font-semibold border border-blue-200/80 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80 font-medium border border-transparent'
+                    }`}
+                  >
+                    {isActive && !isCollapsed && (
+                      <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-blue-600" />
+                    )}
+                    <Icon className={`w-[18px] h-[18px] shrink-0 ${isActive ? 'text-blue-600' : 'text-slate-400'}`} />
+                    {!isCollapsed && (
+                      <span className="whitespace-nowrap truncate">{item.label}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+
+          <div className="pt-2 border-t border-slate-100">
+            {!isCollapsed && (
+              <p className="px-3 mb-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Aksi Cepat & Portal
+              </p>
+            )}
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={onOpenAddSarana}
+                title={isCollapsed ? 'Input Data Sarana' : undefined}
+                className={`w-full rounded-xl text-xs font-semibold flex items-center bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition active:scale-95 cursor-pointer whitespace-nowrap ${
+                  isCollapsed ? 'justify-center p-2.5' : 'px-3 py-2.5 gap-2.5'
+                }`}
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                {!isCollapsed && <span>Input Data Sarana</span>}
+              </button>
+
+              <a
+                href={ARCHIVE_WEB_APP_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Buka Aplikasi Web Pengarsipan (Tab Baru)"
+                className={`w-full rounded-xl text-xs font-bold flex items-center bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-white shadow-xs transition whitespace-nowrap ${
+                  isCollapsed ? 'justify-center p-2.5' : 'justify-between px-3 py-2.5 gap-2'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Archive className="w-4 h-4 shrink-0" />
+                  {!isCollapsed && <span>Aplikasi Pengarsipan</span>}
+                </span>
+                {!isCollapsed && <ExternalLink className="w-3.5 h-3.5 opacity-90 shrink-0" />}
+              </a>
+            </div>
+          </div>
+        </div>
+
+        {/* Desktop Sidebar Footer: Sync Status, Account & Password */}
+        <div className="p-3 border-t border-slate-200 bg-slate-50/70 space-y-2.5 shrink-0">
+          <div
+            className={`flex items-center rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold ${
+              isCollapsed ? 'justify-center p-2' : 'justify-between px-3 py-2'
+            }`}
+            title="Setiap data yang diinput otomatis terkirim langsung ke Google Sheet"
+          >
+            <span className="flex items-center gap-2">
+              <span className={`w-2 h-2 rounded-full bg-emerald-500 shrink-0 ${isAutoSyncing ? 'animate-ping' : ''}`} />
+              {!isCollapsed && <span className="whitespace-nowrap">Auto-Sync Sheet</span>}
+            </span>
+            {!isCollapsed && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
+          </div>
+
+          {isCollapsed ? (
+            <div className="flex flex-col items-center gap-1.5">
               {onOpenChangePassword && (
                 <button
                   type="button"
                   onClick={onOpenChangePassword}
-                  className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition cursor-pointer"
+                  className="w-full p-2 rounded-lg text-slate-600 hover:text-blue-600 hover:bg-blue-50 flex items-center justify-center transition cursor-pointer"
                   title="Ubah Kata Sandi"
                   aria-label="Ubah Kata Sandi"
                 >
@@ -149,115 +437,53 @@ export default function Navbar({
               <button
                 type="button"
                 onClick={onLogout}
-                className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                className="w-full p-2 rounded-lg text-slate-600 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center transition cursor-pointer"
                 title="Keluar dari Sistem (Logout)"
                 aria-label="Keluar dari Sistem (Logout)"
               >
                 <LogOut className="w-4 h-4" />
               </button>
             </div>
-          </div>
+          ) : (
+            <div className="bg-white border border-slate-200 rounded-xl p-2.5 space-y-2">
+              <div className="flex items-center gap-2 px-1">
+                <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                  <UserCheck className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                    Petugas Aktif
+                  </p>
+                  <p className="text-xs font-bold text-slate-800 truncate">{username}</p>
+                </div>
+              </div>
 
-          {/* Mobile Hamburger Button */}
-          <div className="flex items-center gap-2 lg:hidden">
-            <button
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="p-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition"
-              aria-label="Toggle menu"
-            >
-              {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Mobile Drawer Menu */}
-      {mobileMenuOpen && (
-        <div className="lg:hidden border-t border-slate-200 bg-white px-4 pt-2 pb-4 space-y-2 shadow-lg animate-in slide-in-from-top-2">
-          {/* User info on mobile */}
-          <div className="flex items-center justify-between p-2.5 bg-slate-50 rounded-lg text-xs mb-2">
-            <div className="flex items-center gap-2">
-              <UserCheck className="w-4 h-4 text-blue-600" />
-              <span className="font-semibold text-slate-700">Petugas: {username}</span>
-            </div>
-            <div className="flex items-center gap-3">
-              {onOpenChangePassword && (
+              <div className="grid grid-cols-2 gap-1.5 pt-1.5 border-t border-slate-100">
+                {onOpenChangePassword && (
+                  <button
+                    type="button"
+                    onClick={onOpenChangePassword}
+                    className="py-1.5 px-2 rounded-lg text-[11px] font-semibold text-slate-700 hover:text-blue-700 hover:bg-blue-50 flex items-center justify-center gap-1 transition cursor-pointer whitespace-nowrap"
+                  >
+                    <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                    <span>Ubah Sandi</span>
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onOpenChangePassword();
-                  }}
-                  className="text-blue-600 font-bold hover:underline text-[11px] flex items-center gap-1 cursor-pointer"
-                >
-                  <KeyRound className="w-3.5 h-3.5" /> Ubah Sandi
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onLogout();
-                }}
-                className="text-rose-600 font-bold hover:underline text-[11px] flex items-center gap-1 cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" /> Logout
-              </button>
-            </div>
-          </div>
-
-          <div className="space-y-1">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = currentTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => handleNavClick(item.id)}
-                  className={`w-full px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 transition text-left ${
-                    isActive
-                      ? 'bg-blue-50 text-blue-700 font-bold'
-                      : 'text-slate-600 hover:bg-slate-50'
+                  onClick={onLogout}
+                  className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold text-rose-600 hover:bg-rose-50 flex items-center justify-center gap-1 transition cursor-pointer whitespace-nowrap ${
+                    onOpenChangePassword ? '' : 'col-span-2'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
-                  {item.label}
+                  <LogOut className="w-3.5 h-3.5 shrink-0" />
+                  <span>Logout</span>
                 </button>
-              );
-            })}
-          </div>
-
-          <div className="pt-2 border-t border-slate-100 flex flex-col gap-2">
-            <div className="flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg bg-emerald-50 text-emerald-800 text-xs font-semibold">
-              <span className="w-2 h-2 rounded-full bg-emerald-500" />
-              <span>Otomatis Tersinkron ke Google Sheet</span>
+              </div>
             </div>
-
-            <a
-              href={ARCHIVE_WEB_APP_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => setMobileMenuOpen(false)}
-              className="w-full py-2.5 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-white shadow-sm"
-            >
-              <Archive className="w-4 h-4" />
-              <span>Buka Aplikasi Pengarsipan</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-
-            <button
-              onClick={() => {
-                setMobileMenuOpen(false);
-                onOpenAddSarana();
-              }}
-              className="w-full py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 bg-blue-600 text-white shadow-sm"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Input Sarana Sanitasi Baru</span>
-            </button>
-          </div>
+          )}
         </div>
-      )}
-    </header>
+      </aside>
+    </>
   );
 }

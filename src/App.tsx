@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import Navbar from './components/Navbar';
+import Navbar, { NAV_ITEMS } from './components/Navbar';
 import DashboardView from './components/DashboardView';
 import SaranaView from './components/SaranaView';
 import WilayahView from './components/WilayahView';
@@ -23,7 +23,7 @@ import {
   autoSyncToSheet,
   getSavedConfig,
 } from './services/googleSheets';
-import { CheckCircle2, ShieldCheck, LogOut, X } from 'lucide-react';
+import { CheckCircle2, ShieldCheck, LogOut, X, ChevronRight, Plus } from 'lucide-react';
 
 export default function App() {
   // Authentication State (held strictly in memory - never in localStorage/sessionStorage)
@@ -236,17 +236,19 @@ export default function App() {
     return <LoginView onLoginSuccess={handleLoginSuccess} />;
   }
 
+  const activeNavLabel = NAV_ITEMS.find((item) => item.id === currentTab)?.label ?? 'Dashboard';
+
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col font-sans text-slate-800">
+    <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row font-sans text-slate-800">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed top-20 right-4 z-50 bg-slate-900 text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2.5 text-xs font-semibold animate-in slide-in-from-top-3 border border-slate-700">
+        <div className="fixed top-16 lg:top-4 right-4 z-50 bg-slate-900 text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2.5 text-xs font-semibold animate-in slide-in-from-top-3 border border-slate-700">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span>{toastMessage}</span>
         </div>
       )}
 
-      {/* Navigation Header */}
+      {/* Vertical Sidebar Navigation (Desktop) & Mobile Drawer */}
       <Navbar
         currentTab={currentTab}
         onTabChange={(tab) => {
@@ -260,8 +262,33 @@ export default function App() {
         onOpenChangePassword={() => setShowChangePasswordModal(true)}
       />
 
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+      {/* Right Workspace Column */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Slim Desktop Workspace Breadcrumb Bar */}
+        <div className="hidden lg:flex items-center justify-between h-14 px-6 xl:px-8 bg-white border-b border-slate-200 shrink-0 print:hidden">
+          <div className="flex items-center gap-2 text-xs min-w-0">
+            <span className="font-semibold text-slate-400 whitespace-nowrap">SIM-SANITASI CK</span>
+            <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+            <span className="font-bold text-slate-800 whitespace-nowrap truncate">{activeNavLabel}</span>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            <span className="text-xs font-medium text-slate-500 whitespace-nowrap tabular-nums">
+              Total Sarana: <strong className="text-slate-800">{saranaList.length}</strong>
+            </span>
+            <button
+              type="button"
+              onClick={handleOpenAddSaranaModal}
+              className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-xs transition cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Input Data</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Main Content Area */}
+        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
         {currentTab === 'dashboard' && (
           <DashboardView
             wilayahList={wilayahList}
@@ -329,29 +356,30 @@ export default function App() {
         {currentTab === 'laporan' && (
           <LaporanView wilayahList={wilayahList} saranaList={saranaList} />
         )}
-      </main>
+        </main>
 
-      {/* Footer */}
-      <footer className="print:hidden border-t border-slate-200 bg-white py-6 mt-12">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
-          <div>
-            <span className="font-bold text-slate-700">SIM-SANITASI CK</span> • Sistem Informasi Manajemen Data Sanitasi Bidang Cipta Karya
+        {/* Footer */}
+        <footer className="print:hidden border-t border-slate-200 bg-white py-5 mt-8">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+            <div>
+              <span className="font-bold text-slate-700">SIM-SANITASI CK</span> • Sistem Informasi Manajemen Data Sanitasi Bidang Cipta Karya
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
+                <ShieldCheck className="w-4 h-4 text-emerald-600" /> Auto-Sync Google Sheet Aktif
+              </span>
+              <span>•</span>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="hover:text-rose-600 font-medium cursor-pointer"
+              >
+                Keluar (Logout)
+              </button>
+            </div>
           </div>
-          <div className="flex items-center gap-3">
-            <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
-              <ShieldCheck className="w-4 h-4 text-emerald-600" /> Auto-Sync Google Sheet Aktif
-            </span>
-            <span>•</span>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="hover:text-rose-600 font-medium cursor-pointer"
-            >
-              Keluar (Logout)
-            </button>
-          </div>
-        </div>
-      </footer>
+        </footer>
+      </div>
 
       {/* Logout Confirmation Modal (Works reliably inside iframes without native confirm()) */}
       {showLogoutConfirm && (
