@@ -223,6 +223,25 @@ export async function onRequest(context: CfContext): Promise<Response> {
     return jsonResponse({ authenticated: true, username: payload.sub, expiresAt: payload.exp });
   }
 
+  if (route === '/auth/change-password' && method === 'POST') {
+    const authHeader = request.headers.get('Authorization') || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const payload = token ? await verifyCfToken(token, sessionSecret) : null;
+    if (!payload) {
+      return jsonResponse({ error: 'Sesi tidak valid atau telah berakhir.' }, 401);
+    }
+    if (!envPass) {
+      return jsonResponse({ error: 'Mode statis aktif.', staticFallback: true }, 400);
+    }
+    return jsonResponse(
+      {
+        error:
+          'Kata sandi dikelola melalui Environment Variables Cloudflare (ADMIN_PASSCODE). Ubah melalui dashboard Cloudflare Pages.',
+      },
+      400
+    );
+  }
+
   if (route === '/auth/logout' && method === 'POST') {
     const authHeader = request.headers.get('Authorization') || '';
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';

@@ -309,3 +309,107 @@ export async function verifyStaticVaultCredential(
   };
 }
 
+export async function changeStaticVaultPassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<{
+  ok: boolean;
+  token?: string;
+  username?: string;
+  expiresAt?: number;
+  error?: string;
+  retryAfterSeconds?: number;
+}> {
+  const now = Date.now();
+  try {
+    const lockRaw = localStorage.getItem(STATIC_LOCKOUT_KEY);
+    if (lockRaw) {
+      const lock = JSON.parse(lockRaw) as { count: number; lockedUntil: number };
+      if (lock.lockedUntil > now) {
+        const retryAfterSeconds = Math.ceil((lock.lockedUntil - now) / 1000);
+        return {
+          ok: false,
+          retryAfterSeconds,
+          error: `Terlalu banyak percobaan gagal. Coba lagi dalam ${Math.ceil(retryAfterSeconds / 60)} menit.`,
+        };
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  const raw = localStorage.getItem(STATIC_VAULT_KEY);
+  if (!raw) {
+    return { ok: false, error: 'Akun lokal belum ditemukan.' };
+  }
+
+  const record = JSON.parse(raw) as StaticVaultRecord;
+  const currentHash = await derivePbkdf2Hex(currentPassword, record.salt, record.iterations || 150000);
+
+  let diff = currentHash.length ^ record.passwordHash.length;
+  for (let i = 0; i < Math.min(currentHash.length, record.passwordHash.length); i += 1) {
+    diff |= currentHash.charCodeAt(i) ^ record.passwordHash.charCodeAt(i);
+  }
+
+  if (diff !== 0) {
+    let count = 1;
+    try {
+      const prev = JSON.parse(localStorage.getItem(STATIC_LOCKOUT_KEY) || '{}') as { count?: number };
+      count = (prev.count || 0) + 1;
+    } catch {
+      count = 1;
+    }
+    const lockedUntil = count >= 5 ? now + 15 * 60 * 1000 : 0;
+    localStorage.setItem(STATIC_LOCKOUT_KEY, JSON.stringify({ count, lockedUntil }));
+    if (lockedUntil > now) {
+      return {
+        ok: false,
+        retryAfterSeconds: 900,
+        error: 'Akses dikunci 15 menit karena 5 kali percobaan gagal.',
+      };
+    }
+    return {
+      ok: false,
+      error: `Kata sandi saat ini salah. Sisa percobaan: ${Math.max(0, 5 - count)}.`,
+    };
+  }
+
+  if (currentPassword === newPassword) {
+    return { ok: false, error: 'Kata sandi baru tidak boleh sama dengan kata sandi saat ini.' };
+  }
+
+  const strength = evaluatePasswordStrength(newPassword);
+  if (!strength.valid) {
+    return {
+      ok: false,
+      error: 'Kata sandi baru minimal 8 karakter dan wajib mengandung huruf serta angka atau simbol.',
+    };
+  }
+
+  const saltBytes = new Uint8Array(16);
+  window.crypto.getRandomValues(saltBytes);
+  const newSalt = bytesToHex(saltBytes);
+  const iterations = 150000;
+  const newPasswordHash = await derivePbkdf2Hex(newPassword, newSalt, iterations);
+
+  localStorage.setItem(
+    STATIC_VAULT_KEY,
+    JSON.stringify({
+      usernameHash: record.usernameHash,
+      salt: newSalt,
+      passwordHash: newPasswordHash,
+      iterations,
+    })
+  );
+  localStorage.removeItem(STATIC_LOCKOUT_KEY);
+
+  const tokenBytes = new Uint8Array(32);
+  window.crypto.getRandomValues(tokenBytes);
+  return {
+    ok: true,
+    token: `static.${bytesToHex(tokenBytes)}`,
+    expiresAt: Date.now() + 2 * 60 * 60 * 1000,
+  };
+}
+
+

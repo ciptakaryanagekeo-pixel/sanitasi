@@ -24,6 +24,7 @@ import {
   UploadCloud,
   Archive,
   ExternalLink,
+  KeyRound,
 } from 'lucide-react';
 import MapView from './MapView';
 import { ARCHIVE_WEB_APP_URL } from '../config/sheetConfig';
@@ -41,6 +42,7 @@ interface DashboardViewProps {
   onNavigateToTab: (tab: string) => void;
   onSelectSaranaForDetail: (sarana: SaranaSanitasi) => void;
   isAutoSyncing?: boolean;
+  onOpenChangePassword?: () => void;
 }
 
 export default function DashboardView({
@@ -55,6 +57,7 @@ export default function DashboardView({
   onNavigateToTab,
   onSelectSaranaForDetail,
   isAutoSyncing = false,
+  onOpenChangePassword,
 }: DashboardViewProps) {
   // Extract unique kecamatan
   const uniqueKecamatan = Array.from(
@@ -163,6 +166,17 @@ export default function DashboardView({
               <span>Aplikasi Pengarsipan</span>
               <ExternalLink className="w-3.5 h-3.5 opacity-90 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
             </a>
+            {onOpenChangePassword && (
+              <button
+                type="button"
+                onClick={onOpenChangePassword}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold border border-white/20 backdrop-blur-sm transition cursor-pointer"
+                title="Ubah Kata Sandi Akun Petugas"
+              >
+                <KeyRound className="w-4 h-4 text-blue-300" />
+                <span>Ubah Password</span>
+              </button>
+            )}
             <button
               onClick={onOpenAddSarana}
               className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold shadow-md shadow-blue-700/30 transition transform active:scale-95 cursor-pointer"

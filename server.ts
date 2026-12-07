@@ -431,6 +431,116 @@ async function startServer(): Promise<void> {
     });
   });
 
+  // Change password for active authenticated session (with current password verification & token rotation)
+  app.post('/api/auth/change-password', (req: Request, res: Response) => {
+    const token = extractBearerToken(req);
+    const payload = token ? verifySessionToken(token) : null;
+    if (!payload) {
+      res.status(401).json({ error: 'Sesi tidak valid atau telah berakhir. Silakan login kembali.' });
+      return;
+    }
+
+    const ip = getClientIp(req);
+    const now = Date.now();
+    const attempt = loginAttempts.get(ip);
+    if (attempt && attempt.lockedUntil > now) {
+      const retryAfterSeconds = Math.ceil((attempt.lockedUntil - now) / 1000);
+      res.setHeader('Retry-After', String(retryAfterSeconds));
+      res.status(429).json({
+        error: `Terlalu banyak percobaan sandi salah. Coba lagi dalam ${Math.ceil(retryAfterSeconds / 60)} menit.`,
+        retryAfterSeconds,
+      });
+      return;
+    }
+
+    if (getEnvCredentials()) {
+      res.status(400).json({
+        error: 'Kata sandi dikelola oleh konfigurasi Secrets server (ADMIN_PASSCODE). Ubah melalui panel Secrets.',
+      });
+      return;
+    }
+
+    const stored = readStoredCredential();
+    if (!stored) {
+      res.status(400).json({ error: 'Kredensial akun belum ditemukan.' });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown> | undefined;
+    const currentPassword = typeof body?.currentPassword === 'string' ? body.currentPassword : '';
+    const newPassword = typeof body?.newPassword === 'string' ? body.newPassword : '';
+
+    if (!currentPassword || !newPassword || currentPassword.length > 128) {
+      res.status(400).json({ error: 'Kata sandi saat ini dan kata sandi baru wajib diisi.' });
+      return;
+    }
+
+    const currentMatches = verifyPasswordScrypt(currentPassword, stored.salt, stored.hash);
+    if (!currentMatches) {
+      const current = attempt && now - attempt.firstAttemptAt <= LOCKOUT_WINDOW_MS
+        ? attempt
+        : { count: 0, firstAttemptAt: now, lockedUntil: 0 };
+      current.count += 1;
+      if (current.count >= MAX_FAILED_ATTEMPTS) {
+        current.lockedUntil = now + LOCKOUT_WINDOW_MS;
+      }
+      loginAttempts.set(ip, current);
+
+      if (current.lockedUntil > now) {
+        const retryAfterSeconds = Math.ceil(LOCKOUT_WINDOW_MS / 1000);
+        res.setHeader('Retry-After', String(retryAfterSeconds));
+        res.status(429).json({
+          error: 'Terlalu banyak percobaan kata sandi saat ini yang salah. Dikunci 15 menit.',
+          retryAfterSeconds,
+        });
+        return;
+      }
+
+      const remaining = Math.max(0, MAX_FAILED_ATTEMPTS - current.count);
+      res.status(401).json({
+        error: `Kata sandi saat ini salah. Sisa percobaan: ${remaining}.`,
+      });
+      return;
+    }
+
+    if (
+      newPassword.length < 8 ||
+      newPassword.length > 128 ||
+      !/[a-zA-Z]/.test(newPassword) ||
+      !/[0-9!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(newPassword)
+    ) {
+      res.status(400).json({
+        error: 'Kata sandi baru minimal 8 karakter dan wajib mengandung kombinasi huruf serta angka/simbol.',
+      });
+      return;
+    }
+
+    if (constantTimeStringEqual(currentPassword, newPassword)) {
+      res.status(400).json({ error: 'Kata sandi baru tidak boleh sama dengan kata sandi saat ini.' });
+      return;
+    }
+
+    const newSalt = crypto.randomBytes(16).toString('hex');
+    const newHash = hashPasswordScrypt(newPassword, newSalt);
+    writeStoredCredential({
+      username: stored.username,
+      salt: newSalt,
+      hash: newHash,
+      createdAt: stored.createdAt,
+    });
+
+    // Rotate token and revoke previous token ID
+    loginAttempts.delete(ip);
+    revokedTokens.set(payload.jti, payload.exp);
+    const nextSession = signSessionToken(stored.username);
+    res.json({
+      success: true,
+      token: nextSession.token,
+      username: stored.username,
+      expiresAt: nextSession.expiresAt,
+    });
+  });
+
   // Revoke active Bearer session token on logout
   app.post('/api/auth/logout', (req: Request, res: Response) => {
     const token = extractBearerToken(req);

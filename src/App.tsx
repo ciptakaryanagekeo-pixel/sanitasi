@@ -7,6 +7,7 @@ import MapView from './components/MapView';
 import LaporanView from './components/LaporanView';
 import LoginView from './components/LoginView';
 import type { AuthSession } from './components/LoginView';
+import ChangePasswordModal from './components/ChangePasswordModal';
 import {
   IdentitasWilayah,
   SaranaSanitasi,
@@ -49,8 +50,9 @@ export default function App() {
   // Toast Notification
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Logout Confirmation Modal
+  // Logout Confirmation Modal & Change Password Modal
   const [showLogoutConfirm, setShowLogoutConfirm] = useState<boolean>(false);
+  const [showChangePasswordModal, setShowChangePasswordModal] = useState<boolean>(false);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -255,6 +257,7 @@ export default function App() {
         onLogout={handleLogout}
         isAutoSyncing={isAutoSyncing}
         username={authSession?.username}
+        onOpenChangePassword={() => setShowChangePasswordModal(true)}
       />
 
       {/* Main Content Area */}
@@ -272,6 +275,7 @@ export default function App() {
             onNavigateToTab={(tab) => setCurrentTab(tab)}
             onSelectSaranaForDetail={(item) => setSelectedSaranaDetail(item)}
             isAutoSyncing={isAutoSyncing}
+            onOpenChangePassword={() => setShowChangePasswordModal(true)}
           />
         )}
 
@@ -402,6 +406,19 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Change Password Modal */}
+      {authSession && (
+        <ChangePasswordModal
+          isOpen={showChangePasswordModal}
+          onClose={() => setShowChangePasswordModal(false)}
+          authSession={authSession}
+          onPasswordChanged={(nextSession) => {
+            setAuthSession(nextSession);
+            showToast('Kata sandi berhasil diperbarui & sesi keamanan dirotasi!');
+          }}
+        />
       )}
     </div>
   );

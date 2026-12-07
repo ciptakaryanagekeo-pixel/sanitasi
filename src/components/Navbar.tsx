@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   Archive,
   ExternalLink,
+  KeyRound,
 } from 'lucide-react';
 import { ARCHIVE_WEB_APP_URL } from '../config/sheetConfig';
 
@@ -24,6 +25,7 @@ interface NavbarProps {
   onLogout: () => void;
   isAutoSyncing?: boolean;
   username?: string;
+  onOpenChangePassword?: () => void;
 }
 
 export default function Navbar({
@@ -33,6 +35,7 @@ export default function Navbar({
   onLogout,
   isAutoSyncing = false,
   username = 'Petugas',
+  onOpenChangePassword,
 }: NavbarProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -132,6 +135,17 @@ export default function Navbar({
                 <UserCheck className="w-3.5 h-3.5 text-blue-600" />
                 <span>{username}</span>
               </div>
+              {onOpenChangePassword && (
+                <button
+                  type="button"
+                  onClick={onOpenChangePassword}
+                  className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition cursor-pointer"
+                  title="Ubah Kata Sandi"
+                  aria-label="Ubah Kata Sandi"
+                >
+                  <KeyRound className="w-4 h-4" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onLogout}
@@ -166,16 +180,30 @@ export default function Navbar({
               <UserCheck className="w-4 h-4 text-blue-600" />
               <span className="font-semibold text-slate-700">Petugas: {username}</span>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                onLogout();
-              }}
-              className="text-rose-600 font-bold hover:underline text-[11px] flex items-center gap-1 cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" /> Logout
-            </button>
+            <div className="flex items-center gap-3">
+              {onOpenChangePassword && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenChangePassword();
+                  }}
+                  className="text-blue-600 font-bold hover:underline text-[11px] flex items-center gap-1 cursor-pointer"
+                >
+                  <KeyRound className="w-3.5 h-3.5" /> Ubah Sandi
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onLogout();
+                }}
+                className="text-rose-600 font-bold hover:underline text-[11px] flex items-center gap-1 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" /> Logout
+              </button>
+            </div>
           </div>
 
           <div className="space-y-1">
