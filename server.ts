@@ -25,12 +25,30 @@ const GENERAL_RATE_MAX = 200;
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const AUTH_FILE = path.join(DATA_DIR, 'auth.json');
+const PROFILE_FILE = path.join(DATA_DIR, 'profile.json');
 
 interface StoredCredential {
   username: string;
   salt: string;
   hash: string;
   createdAt: string;
+}
+
+type AllowedAvatarColor = 'blue' | 'indigo' | 'emerald' | 'teal' | 'amber' | 'rose' | 'slate';
+
+interface StoredProfile {
+  displayName: string;
+  jabatan: string;
+  nip: string;
+  unitKerja: string;
+  email: string;
+  telepon: string;
+  wilayahDefault: string;
+  autoApplyWilayahDefault: boolean;
+  showSyncNotifications: boolean;
+  avatarColor: AllowedAvatarColor;
+  avatarUrl: string;
+  updatedAt: string;
 }
 
 interface TokenPayload {
@@ -131,6 +149,104 @@ function writeStoredCredential(cred: StoredCredential): void {
     fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
   }
   fs.writeFileSync(AUTH_FILE, JSON.stringify(cred, null, 2), { encoding: 'utf8', mode: 0o600 });
+}
+
+const ALLOWED_AVATAR_COLORS = new Set<AllowedAvatarColor>([
+  'blue',
+  'indigo',
+  'emerald',
+  'teal',
+  'amber',
+  'rose',
+  'slate',
+]);
+
+function cleanProfileText(value: unknown, maxLen: number): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, maxLen);
+}
+
+const SAFE_AVATAR_DATA_URL_REGEX = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[a-zA-Z0-9+/=]+$/i;
+
+function cleanAvatarUrl(value: unknown): string | null {
+  if (value === undefined || value === null || value === '') return '';
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+
+  if (SAFE_AVATAR_DATA_URL_REGEX.test(trimmed)) {
+    return trimmed.length <= 350_000 ? trimmed : null;
+  }
+
+  if (trimmed.length > 1000) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.href;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function getDefaultProfile(username: string): StoredProfile {
+  return {
+    displayName: username || 'Petugas Sanitasi CK',
+    jabatan: 'Operator Data Sanitasi',
+    nip: '',
+    unitKerja: 'Bidang Cipta Karya · Dinas PUPR',
+    email: '',
+    telepon: '',
+    wilayahDefault: '',
+    autoApplyWilayahDefault: false,
+    showSyncNotifications: true,
+    avatarColor: 'blue',
+    avatarUrl: '',
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function normalizeStoredProfile(raw: Partial<StoredProfile> | null | undefined, fallbackUsername: string): StoredProfile {
+  const base = getDefaultProfile(fallbackUsername);
+  if (!raw || typeof raw !== 'object') return base;
+  const color = typeof raw.avatarColor === 'string' && ALLOWED_AVATAR_COLORS.has(raw.avatarColor as AllowedAvatarColor)
+    ? (raw.avatarColor as AllowedAvatarColor)
+    : base.avatarColor;
+  return {
+    displayName: cleanProfileText(raw.displayName, 80) || base.displayName,
+    jabatan: cleanProfileText(raw.jabatan, 80) || base.jabatan,
+    nip: cleanProfileText(raw.nip, 32),
+    unitKerja: cleanProfileText(raw.unitKerja, 100) || base.unitKerja,
+    email: cleanProfileText(raw.email, 100),
+    telepon: cleanProfileText(raw.telepon, 24),
+    wilayahDefault: cleanProfileText(raw.wilayahDefault, 80),
+    autoApplyWilayahDefault: typeof raw.autoApplyWilayahDefault === 'boolean' ? raw.autoApplyWilayahDefault : false,
+    showSyncNotifications: typeof raw.showSyncNotifications === 'boolean' ? raw.showSyncNotifications : true,
+    avatarColor: color,
+    avatarUrl: cleanAvatarUrl(raw.avatarUrl) ?? '',
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : base.updatedAt,
+  };
+}
+
+function readStoredProfile(fallbackUsername: string): StoredProfile {
+  try {
+    if (!fs.existsSync(PROFILE_FILE)) {
+      return getDefaultProfile(fallbackUsername);
+    }
+    const raw = fs.readFileSync(PROFILE_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<StoredProfile>;
+    return normalizeStoredProfile(parsed, fallbackUsername);
+  } catch {
+    return getDefaultProfile(fallbackUsername);
+  }
+}
+
+function writeStoredProfile(profile: StoredProfile): void {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+  }
+  fs.writeFileSync(PROFILE_FILE, JSON.stringify(profile, null, 2), { encoding: 'utf8', mode: 0o600 });
 }
 
 function getEnvCredentials(): { username: string; passcode: string } | null {
@@ -260,7 +376,7 @@ async function startServer(): Promise<void> {
 
   app.use(securityHeadersMiddleware);
   app.use('/api', apiRateLimitMiddleware);
-  app.use('/api', express.json({ limit: '128kb' }));
+  app.use('/api', express.json({ limit: '512kb' }));
   app.use('/api/auth', (_req: Request, res: Response, next: NextFunction) => {
     res.setHeader('Cache-Control', 'no-store');
     next();
@@ -551,8 +667,143 @@ async function startServer(): Promise<void> {
     res.json({ success: true });
   });
 
-  // Reject malformed JSON payloads cleanly
+  // Get authenticated user's profile & workspace settings
+  app.get('/api/profile', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const token = extractBearerToken(req);
+    const payload = token ? verifySessionToken(token) : null;
+    if (!payload) {
+      res.status(401).json({ error: 'Sesi tidak valid atau telah berakhir.' });
+      return;
+    }
+
+    const profile = readStoredProfile(payload.sub);
+    res.json({
+      username: payload.sub,
+      canEditUsername: !getEnvCredentials(),
+      profile,
+    });
+  });
+
+  // Update authenticated user's profile, preferences, and optional username
+  app.put('/api/profile', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const token = extractBearerToken(req);
+    const payload = token ? verifySessionToken(token) : null;
+    if (!payload) {
+      res.status(401).json({ error: 'Sesi tidak valid atau telah berakhir. Silakan login kembali.' });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown> | undefined;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Data profil tidak valid.' });
+      return;
+    }
+
+    const displayName = cleanProfileText(body.displayName, 80);
+    const jabatan = cleanProfileText(body.jabatan, 80);
+    const nip = cleanProfileText(body.nip, 32);
+    const unitKerja = cleanProfileText(body.unitKerja, 100);
+    const email = cleanProfileText(body.email, 100);
+    const telepon = cleanProfileText(body.telepon, 24);
+    const wilayahDefault = cleanProfileText(body.wilayahDefault, 80);
+    const autoApplyWilayahDefault = Boolean(body.autoApplyWilayahDefault);
+    const showSyncNotifications = body.showSyncNotifications !== false;
+    const rawColor = typeof body.avatarColor === 'string' ? body.avatarColor : 'blue';
+    const avatarColor: AllowedAvatarColor = ALLOWED_AVATAR_COLORS.has(rawColor as AllowedAvatarColor)
+      ? (rawColor as AllowedAvatarColor)
+      : 'blue';
+    const avatarUrl = cleanAvatarUrl(body.avatarUrl);
+
+    if (avatarUrl === null) {
+      res.status(400).json({ error: 'Format atau ukuran foto profil tidak valid (gunakan JPG/PNG/WebP/GIF atau tautan HTTPS).' });
+      return;
+    }
+
+    if (displayName.length < 2) {
+      res.status(400).json({ error: 'Nama lengkap minimal 2 karakter.' });
+      return;
+    }
+
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: 'Format alamat email tidak valid.' });
+      return;
+    }
+
+    if (telepon && !/^[0-9+\-()\s]{6,24}$/.test(telepon)) {
+      res.status(400).json({ error: 'Format nomor telepon hanya boleh berisi angka, spasi, +, -, atau tanda kurung.' });
+      return;
+    }
+
+    if (nip && !/^[0-9\s.-]{3,32}$/.test(nip)) {
+      res.status(400).json({ error: 'Format NIP hanya boleh berisi angka, spasi, titik, atau tanda hubung.' });
+      return;
+    }
+
+    let nextUsername = payload.sub;
+    let rotatedSession: { token: string; expiresAt: number } | null = null;
+    const requestedUsername = typeof body.username === 'string' ? body.username.trim() : '';
+
+    if (requestedUsername && requestedUsername !== payload.sub) {
+      if (getEnvCredentials()) {
+        res.status(400).json({
+          error: 'Username login dikelola oleh konfigurasi Secrets server (ADMIN_USERNAME).',
+        });
+        return;
+      }
+      if (!/^[a-zA-Z0-9._-]{3,32}$/.test(requestedUsername)) {
+        res.status(400).json({
+          error: 'Username harus 3–32 karakter (huruf, angka, titik, garis bawah, atau tanda hubung).',
+        });
+        return;
+      }
+      const stored = readStoredCredential();
+      if (!stored) {
+        res.status(400).json({ error: 'Kredensial akun belum ditemukan.' });
+        return;
+      }
+      writeStoredCredential({
+        ...stored,
+        username: requestedUsername,
+      });
+      revokedTokens.set(payload.jti, payload.exp);
+      rotatedSession = signSessionToken(requestedUsername);
+      nextUsername = requestedUsername;
+    }
+
+    const updatedProfile: StoredProfile = {
+      displayName,
+      jabatan: jabatan || 'Operator Data Sanitasi',
+      nip,
+      unitKerja: unitKerja || 'Bidang Cipta Karya · Dinas PUPR',
+      email,
+      telepon,
+      wilayahDefault,
+      autoApplyWilayahDefault,
+      showSyncNotifications,
+      avatarColor,
+      avatarUrl,
+      updatedAt: new Date().toISOString(),
+    };
+
+    writeStoredProfile(updatedProfile);
+
+    res.json({
+      success: true,
+      username: nextUsername,
+      canEditUsername: !getEnvCredentials(),
+      profile: updatedProfile,
+      ...(rotatedSession ? { token: rotatedSession.token, expiresAt: rotatedSession.expiresAt } : {}),
+    });
+  });
+
+  // Reject malformed or oversized JSON payloads cleanly
   app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (err && typeof err === 'object' && 'type' in err && (err as { type?: string }).type === 'entity.too.large') {
+      res.status(413).json({ error: 'Ukuran data atau foto terlalu besar. Silakan gunakan gambar yang lebih kecil.' });
+      return;
+    }
     if (err instanceof SyntaxError && 'status' in err) {
       res.status(400).json({ error: 'Format data tidak valid.' });
       return;

@@ -25,6 +25,7 @@ import {
   Archive,
   ExternalLink,
   KeyRound,
+  UserCog,
 } from 'lucide-react';
 import MapView from './MapView';
 import { ARCHIVE_WEB_APP_URL } from '../config/sheetConfig';
@@ -43,6 +44,7 @@ interface DashboardViewProps {
   onSelectSaranaForDetail: (sarana: SaranaSanitasi) => void;
   isAutoSyncing?: boolean;
   onOpenChangePassword?: () => void;
+  onOpenProfile?: () => void;
 }
 
 export default function DashboardView({
@@ -58,6 +60,7 @@ export default function DashboardView({
   onSelectSaranaForDetail,
   isAutoSyncing = false,
   onOpenChangePassword,
+  onOpenProfile,
 }: DashboardViewProps) {
   // Extract unique kecamatan
   const uniqueKecamatan = Array.from(
@@ -166,6 +169,17 @@ export default function DashboardView({
               <span>Aplikasi Pengarsipan</span>
               <ExternalLink className="w-3.5 h-3.5 opacity-90 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
             </a>
+            {onOpenProfile && (
+              <button
+                type="button"
+                onClick={onOpenProfile}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold border border-white/20 backdrop-blur-sm transition cursor-pointer"
+                title="Edit Biodata & Pengaturan Profil Petugas"
+              >
+                <UserCog className="w-4 h-4 text-emerald-300" />
+                <span>Edit Profil</span>
+              </button>
+            )}
             {onOpenChangePassword && (
               <button
                 type="button"

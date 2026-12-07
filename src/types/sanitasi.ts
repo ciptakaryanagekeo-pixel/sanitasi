@@ -74,3 +74,21 @@ export interface GoogleSheetConfig {
   status: 'connected' | 'disconnected' | 'error' | 'syncing';
   errorMessage?: string;
 }
+
+export type AvatarColor = 'blue' | 'indigo' | 'emerald' | 'teal' | 'amber' | 'rose' | 'slate';
+
+export interface UserProfile {
+  displayName: string;
+  jabatan: string;
+  nip: string;
+  unitKerja: string;
+  email: string;
+  telepon: string;
+  wilayahDefault: string;
+  autoApplyWilayahDefault: boolean;
+  showSyncNotifications: boolean;
+  avatarColor: AvatarColor;
+  avatarUrl?: string;
+  updatedAt: string;
+}
+

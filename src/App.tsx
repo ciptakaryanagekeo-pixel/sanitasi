@@ -8,9 +8,11 @@ import LaporanView from './components/LaporanView';
 import LoginView from './components/LoginView';
 import type { AuthSession } from './components/LoginView';
 import ChangePasswordModal from './components/ChangePasswordModal';
+import ProfileView from './components/ProfileView';
 import {
   IdentitasWilayah,
   SaranaSanitasi,
+  UserProfile,
 } from './types/sanitasi';
 import {
   getSavedWilayah,
@@ -23,6 +25,12 @@ import {
   autoSyncToSheet,
   getSavedConfig,
 } from './services/googleSheets';
+import {
+  createDefaultUserProfile,
+  loadLocalUserProfile,
+  saveLocalUserProfile,
+  sanitizeUserProfile,
+} from './services/security';
 import { CheckCircle2, ShieldCheck, LogOut, X, ChevronRight, Plus } from 'lucide-react';
 
 export default function App() {
@@ -53,6 +61,10 @@ export default function App() {
   // Logout Confirmation Modal & Change Password Modal
   const [showLogoutConfirm, setShowLogoutConfirm] = useState<boolean>(false);
   const [showChangePasswordModal, setShowChangePasswordModal] = useState<boolean>(false);
+
+  // Officer Profile & Workspace Settings
+  const [userProfile, setUserProfile] = useState<UserProfile>(() => loadLocalUserProfile('Petugas'));
+  const [canEditUsername, setCanEditUsername] = useState<boolean>(true);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -87,6 +99,62 @@ export default function App() {
       });
     }
   }, [isAuthenticated]);
+
+  // Hydrate officer profile & preferences on authentication
+  useEffect(() => {
+    if (!authSession) return;
+
+    const localProfile = loadLocalUserProfile(authSession.username);
+    setUserProfile(localProfile);
+
+    if (localProfile.autoApplyWilayahDefault && localProfile.wilayahDefault) {
+      setSelectedKecamatan(localProfile.wilayahDefault);
+    }
+
+    if (authSession.token.startsWith('static.')) {
+      setCanEditUsername(true);
+      return;
+    }
+
+    let cancelled = false;
+    fetch('/api/profile', {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${authSession.token}`,
+      },
+    })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return (await res.json()) as {
+          username?: string;
+          canEditUsername?: boolean;
+          profile?: Partial<UserProfile> | null;
+        };
+      })
+      .then((data) => {
+        if (cancelled || !data) return;
+        setCanEditUsername(Boolean(data.canEditUsername));
+        if (data.profile) {
+          const synced = saveLocalUserProfile(
+            sanitizeUserProfile(data.profile, data.username || authSession.username)
+          );
+          setUserProfile(synced);
+          if (synced.autoApplyWilayahDefault && synced.wilayahDefault) {
+            setSelectedKecamatan(synced.wilayahDefault);
+          }
+        }
+      })
+      .catch(() => {
+        // Keep local profile fallback if network temporarily unavailable
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authSession]);
 
   // Enforce 30-minute inactivity timeout and hard token expiration
   useEffect(() => {
@@ -136,7 +204,7 @@ export default function App() {
     setIsAutoSyncing(true);
     autoSyncToSheet(updatedWilayah, updatedSarana).then((res) => {
       setIsAutoSyncing(false);
-      if (res.success) {
+      if (res.success && userProfile.showSyncNotifications) {
         showToast('Data tersimpan & otomatis terkirim ke Google Sheet!');
       }
     }).catch(() => {
@@ -152,7 +220,9 @@ export default function App() {
   // Auth handlers
   const handleLoginSuccess = (session: AuthSession) => {
     setAuthSession(session);
-    showToast(`Selamat datang, ${session.username}!`);
+    const loaded = loadLocalUserProfile(session.username);
+    setUserProfile(loaded || createDefaultUserProfile(session.username));
+    showToast(`Selamat datang, ${loaded.displayName || session.username}!`);
   };
 
   const handleLogout = () => {
@@ -259,6 +329,7 @@ export default function App() {
         onLogout={handleLogout}
         isAutoSyncing={isAutoSyncing}
         username={authSession?.username}
+        userProfile={userProfile}
         onOpenChangePassword={() => setShowChangePasswordModal(true)}
       />
 
@@ -303,6 +374,7 @@ export default function App() {
             onSelectSaranaForDetail={(item) => setSelectedSaranaDetail(item)}
             isAutoSyncing={isAutoSyncing}
             onOpenChangePassword={() => setShowChangePasswordModal(true)}
+            onOpenProfile={() => setCurrentTab('profil')}
           />
         )}
 
@@ -355,6 +427,37 @@ export default function App() {
 
         {currentTab === 'laporan' && (
           <LaporanView wilayahList={wilayahList} saranaList={saranaList} />
+        )}
+
+        {currentTab === 'profil' && authSession && (
+          <ProfileView
+            authSession={authSession}
+            profile={userProfile}
+            canEditUsername={canEditUsername}
+            wilayahList={wilayahList}
+            saranaList={saranaList}
+            onProfileSaved={(nextProfile, updatedSession) => {
+              setUserProfile(nextProfile);
+              if (updatedSession) {
+                setAuthSession(updatedSession);
+              }
+              showToast('Profil & pengaturan petugas berhasil diperbarui!');
+            }}
+            onApplyDefaultWilayahNow={(kecamatan) => {
+              setSelectedKecamatan(kecamatan);
+              setSelectedDesa('');
+              setCurrentTab('dashboard');
+              showToast(
+                kecamatan
+                  ? `Filter Dashboard diterapkan ke Kecamatan ${kecamatan}.`
+                  : 'Filter Dashboard diatur ke Semua Wilayah.'
+              );
+            }}
+            onPasswordChanged={(nextSession) => {
+              setAuthSession(nextSession);
+              showToast('Kata sandi berhasil diperbarui & sesi keamanan dirotasi!');
+            }}
+          />
         )}
         </main>
 

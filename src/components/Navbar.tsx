@@ -10,15 +10,18 @@ import {
   Plus,
   Droplets,
   LogOut,
-  UserCheck,
   CheckCircle2,
   Archive,
   ExternalLink,
   KeyRound,
   PanelLeftClose,
   PanelLeftOpen,
+  UserCog,
 } from 'lucide-react';
 import { ARCHIVE_WEB_APP_URL } from '../config/sheetConfig';
+import type { UserProfile } from '../types/sanitasi';
+import { getAvatarGradient, getInitials } from './ProfileView';
+import { sanitizeImageUrl } from '../services/security';
 
 export const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: LayoutDashboard },
@@ -26,6 +29,7 @@ export const NAV_ITEMS = [
   { id: 'wilayah', label: 'Identitas Wilayah', shortLabel: 'Wilayah', icon: Building2 },
   { id: 'peta', label: 'Peta Spasial GIS', shortLabel: 'Peta GIS', icon: MapPin },
   { id: 'laporan', label: 'Rekapitulasi Laporan', shortLabel: 'Laporan', icon: FileText },
+  { id: 'profil', label: 'Profil & Pengaturan', shortLabel: 'Profil', icon: UserCog },
 ] as const;
 
 interface NavbarProps {
@@ -35,6 +39,7 @@ interface NavbarProps {
   onLogout: () => void;
   isAutoSyncing?: boolean;
   username?: string;
+  userProfile?: UserProfile;
   onOpenChangePassword?: () => void;
 }
 
@@ -45,12 +50,23 @@ export default function Navbar({
   onLogout,
   isAutoSyncing = false,
   username = 'Petugas',
+  userProfile,
   onOpenChangePassword,
 }: NavbarProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(false);
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
 
   const activeNav = NAV_ITEMS.find((item) => item.id === currentTab) ?? NAV_ITEMS[0];
+  const displayName = userProfile?.displayName || username;
+  const displayRole = userProfile?.jabatan || `@${username}`;
+  const avatarGradient = getAvatarGradient(userProfile?.avatarColor || 'blue');
+  const avatarInitials = getInitials(displayName);
+  const safeAvatarUrl = !avatarLoadError ? sanitizeImageUrl(userProfile?.avatarUrl) : '';
+
+  React.useEffect(() => {
+    setAvatarLoadError(false);
+  }, [userProfile?.avatarUrl]);
 
   const handleNavClick = (id: string) => {
     onTabChange(id);
@@ -233,17 +249,32 @@ export default function Navbar({
               </div>
 
               <div className="bg-white border border-slate-200 rounded-xl p-2.5 space-y-2">
-                <div className="flex items-center gap-2 px-1">
-                  <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
-                    <UserCheck className="w-4 h-4" />
+                <button
+                  type="button"
+                  onClick={() => handleNavClick('profil')}
+                  className="w-full flex items-center gap-2.5 px-1 py-0.5 rounded-lg hover:bg-slate-50 transition text-left cursor-pointer"
+                  title="Edit & Atur Profil Petugas"
+                >
+                  {safeAvatarUrl ? (
+                    <img
+                      src={safeAvatarUrl}
+                      alt={displayName}
+                      onError={() => setAvatarLoadError(true)}
+                      className="w-8 h-8 rounded-lg object-cover border border-slate-200 shrink-0"
+                    />
+                  ) : (
+                    <div
+                      className={`w-8 h-8 rounded-lg bg-gradient-to-br ${avatarGradient} text-white flex items-center justify-center text-xs font-extrabold shrink-0`}
+                    >
+                      {avatarInitials}
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold text-slate-800 truncate">{displayName}</p>
+                    <p className="text-[10px] font-medium text-slate-500 truncate">{displayRole}</p>
                   </div>
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                      Petugas Aktif
-                    </p>
-                    <p className="text-xs font-bold text-slate-800 truncate">{username}</p>
-                  </div>
-                </div>
+                  <UserCog className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                </button>
 
                 <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-100">
                   {onOpenChangePassword && (
@@ -423,6 +454,28 @@ export default function Navbar({
 
           {isCollapsed ? (
             <div className="flex flex-col items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleNavClick('profil')}
+                className="w-full p-2 rounded-lg text-slate-600 hover:text-blue-600 hover:bg-blue-50 flex items-center justify-center transition cursor-pointer"
+                title={`Profil: ${displayName}`}
+                aria-label="Profil & Pengaturan"
+              >
+                {safeAvatarUrl ? (
+                  <img
+                    src={safeAvatarUrl}
+                    alt={displayName}
+                    onError={() => setAvatarLoadError(true)}
+                    className="w-7 h-7 rounded-md object-cover border border-slate-200"
+                  />
+                ) : (
+                  <div
+                    className={`w-6 h-6 rounded-md bg-gradient-to-br ${avatarGradient} text-white flex items-center justify-center text-[10px] font-extrabold`}
+                  >
+                    {avatarInitials}
+                  </div>
+                )}
+              </button>
               {onOpenChangePassword && (
                 <button
                   type="button"
@@ -446,17 +499,32 @@ export default function Navbar({
             </div>
           ) : (
             <div className="bg-white border border-slate-200 rounded-xl p-2.5 space-y-2">
-              <div className="flex items-center gap-2 px-1">
-                <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
-                  <UserCheck className="w-4 h-4" />
+              <button
+                type="button"
+                onClick={() => handleNavClick('profil')}
+                className="w-full flex items-center gap-2.5 px-1 py-0.5 rounded-lg hover:bg-slate-50 transition text-left cursor-pointer"
+                title="Edit & Atur Profil Petugas"
+              >
+                {safeAvatarUrl ? (
+                  <img
+                    src={safeAvatarUrl}
+                    alt={displayName}
+                    onError={() => setAvatarLoadError(true)}
+                    className="w-8 h-8 rounded-lg object-cover border border-slate-200 shrink-0"
+                  />
+                ) : (
+                  <div
+                    className={`w-8 h-8 rounded-lg bg-gradient-to-br ${avatarGradient} text-white flex items-center justify-center text-xs font-extrabold shrink-0`}
+                  >
+                    {avatarInitials}
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-bold text-slate-800 truncate">{displayName}</p>
+                  <p className="text-[10px] font-medium text-slate-500 truncate">{displayRole}</p>
                 </div>
-                <div className="min-w-0">
-                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                    Petugas Aktif
-                  </p>
-                  <p className="text-xs font-bold text-slate-800 truncate">{username}</p>
-                </div>
-              </div>
+                <UserCog className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              </button>
 
               <div className="grid grid-cols-2 gap-1.5 pt-1.5 border-t border-slate-100">
                 {onOpenChangePassword && (

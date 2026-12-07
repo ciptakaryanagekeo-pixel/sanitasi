@@ -3,6 +3,8 @@
  * CSV formula injection neutralization, and password strength checks.
  */
 
+import type { AvatarColor, UserProfile } from '../types/sanitasi';
+
 const SAFE_IMAGE_DATA_URL_REGEX = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[a-zA-Z0-9+/=\s]+$/i;
 
 /**
@@ -411,5 +413,170 @@ export async function changeStaticVaultPassword(
     expiresAt: Date.now() + 2 * 60 * 60 * 1000,
   };
 }
+
+// ============================================================================
+// Officer Profile & Workspace Settings Persistence (Non-secret display data only)
+// ============================================================================
+
+const PROFILE_STORAGE_KEY = 'sim_sanitasi_profile_v1';
+const VALID_AVATAR_COLORS: AvatarColor[] = ['blue', 'indigo', 'emerald', 'teal', 'amber', 'rose', 'slate'];
+
+export function createDefaultUserProfile(username = 'Petugas'): UserProfile {
+  return {
+    displayName: username || 'Petugas Sanitasi CK',
+    jabatan: 'Operator Data Sanitasi',
+    nip: '',
+    unitKerja: 'Bidang Cipta Karya · Dinas PUPR',
+    email: '',
+    telepon: '',
+    wilayahDefault: '',
+    autoApplyWilayahDefault: false,
+    showSyncNotifications: true,
+    avatarColor: 'blue',
+    avatarUrl: '',
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function sanitizeUserProfile(
+  raw: Partial<UserProfile> | null | undefined,
+  fallbackUsername = 'Petugas'
+): UserProfile {
+  const base = createDefaultUserProfile(fallbackUsername);
+  if (!raw || typeof raw !== 'object') return base;
+
+  const avatarColor =
+    typeof raw.avatarColor === 'string' && VALID_AVATAR_COLORS.includes(raw.avatarColor as AvatarColor)
+      ? (raw.avatarColor as AvatarColor)
+      : base.avatarColor;
+
+  return {
+    displayName: sanitizePlainText(raw.displayName || '', 80).trim() || base.displayName,
+    jabatan: sanitizePlainText(raw.jabatan || '', 80).trim() || base.jabatan,
+    nip: sanitizePlainText(raw.nip || '', 32).trim(),
+    unitKerja: sanitizePlainText(raw.unitKerja || '', 100).trim() || base.unitKerja,
+    email: sanitizePlainText(raw.email || '', 100).trim(),
+    telepon: sanitizePlainText(raw.telepon || '', 24).trim(),
+    wilayahDefault: sanitizePlainText(raw.wilayahDefault || '', 80).trim(),
+    autoApplyWilayahDefault: Boolean(raw.autoApplyWilayahDefault),
+    showSyncNotifications: raw.showSyncNotifications !== false,
+    avatarColor,
+    avatarUrl: sanitizeImageUrl(raw.avatarUrl || ''),
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : base.updatedAt,
+  };
+}
+
+const ALLOWED_AVATAR_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+]);
+
+/**
+ * Validates an uploaded image file (blocking SVG/HTML), resizes & center-crops it
+ * to a lightweight 320x320 JPEG data URL suitable for profile badges & server storage.
+ */
+export async function compressImageToAvatarDataUrl(file: File): Promise<string> {
+  if (!ALLOWED_AVATAR_MIME_TYPES.has(file.type.toLowerCase())) {
+    throw new Error('Format gambar harus JPG, PNG, WebP, atau GIF.');
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error('Ukuran file gambar maksimal 5 MB.');
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('Gagal membaca berkas gambar.'));
+      image.src = objectUrl;
+    });
+
+    const targetSize = 320;
+    const canvas = document.createElement('canvas');
+    canvas.width = targetSize;
+    canvas.height = targetSize;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Browser tidak mendukung pemrosesan gambar.');
+    }
+
+    // Center square crop so profile avatar looks crisp in square/circle frames
+    const minDim = Math.min(img.naturalWidth || img.width, img.naturalHeight || img.height);
+    const sx = ((img.naturalWidth || img.width) - minDim) / 2;
+    const sy = ((img.naturalHeight || img.height) - minDim) / 2;
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, targetSize, targetSize);
+    ctx.drawImage(img, sx, sy, minDim, minDim, 0, 0, targetSize, targetSize);
+
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+    const safeUrl = sanitizeImageUrl(dataUrl);
+    if (!safeUrl) {
+      throw new Error('Hasil pemrosesan gambar tidak valid.');
+    }
+    return safeUrl;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+export function loadLocalUserProfile(fallbackUsername = 'Petugas'): UserProfile {
+  try {
+    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
+    if (!raw) return createDefaultUserProfile(fallbackUsername);
+    const parsed = JSON.parse(raw) as Partial<UserProfile>;
+    return sanitizeUserProfile(parsed, fallbackUsername);
+  } catch {
+    return createDefaultUserProfile(fallbackUsername);
+  }
+}
+
+export function saveLocalUserProfile(profile: UserProfile): UserProfile {
+  const clean = sanitizeUserProfile(profile, profile.displayName);
+  try {
+    localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(clean));
+  } catch {
+    // ignore storage quota errors
+  }
+  return clean;
+}
+
+export async function updateStaticVaultUsername(
+  newUsername: string
+): Promise<{ ok: boolean; token?: string; username?: string; expiresAt?: number; error?: string }> {
+  const trimmed = newUsername.trim();
+  if (!/^[a-zA-Z0-9._-]{3,32}$/.test(trimmed)) {
+    return {
+      ok: false,
+      error: 'Username harus 3–32 karakter (huruf, angka, titik, garis bawah, atau tanda hubung).',
+    };
+  }
+  const raw = localStorage.getItem(STATIC_VAULT_KEY);
+  if (!raw) {
+    return { ok: false, error: 'Akun lokal belum ditemukan.' };
+  }
+  const record = JSON.parse(raw) as StaticVaultRecord;
+  const usernameHash = await sha256Hex(trimmed);
+  localStorage.setItem(
+    STATIC_VAULT_KEY,
+    JSON.stringify({
+      ...record,
+      usernameHash,
+    })
+  );
+  const tokenBytes = new Uint8Array(32);
+  window.crypto.getRandomValues(tokenBytes);
+  return {
+    ok: true,
+    token: `static.${bytesToHex(tokenBytes)}`,
+    username: trimmed,
+    expiresAt: Date.now() + 2 * 60 * 60 * 1000,
+  };
+}
+
 
 

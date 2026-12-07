@@ -242,6 +242,41 @@ export async function onRequest(context: CfContext): Promise<Response> {
     );
   }
 
+  if (route === '/profile' && method === 'GET') {
+    const authHeader = request.headers.get('Authorization') || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const payload = token ? await verifyCfToken(token, sessionSecret) : null;
+    if (!payload) {
+      return jsonResponse({ error: 'Sesi tidak valid atau telah berakhir.' }, 401);
+    }
+    return jsonResponse({
+      username: payload.sub,
+      canEditUsername: false,
+      edgeStateless: true,
+      profile: null,
+    });
+  }
+
+  if (route === '/profile' && method === 'PUT') {
+    const authHeader = request.headers.get('Authorization') || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const payload = token ? await verifyCfToken(token, sessionSecret) : null;
+    if (!payload) {
+      return jsonResponse({ error: 'Sesi tidak valid atau telah berakhir.' }, 401);
+    }
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    const displayName = typeof body.displayName === 'string' ? body.displayName.trim().slice(0, 80) : payload.sub;
+    if (displayName.length < 2) {
+      return jsonResponse({ error: 'Nama lengkap minimal 2 karakter.' }, 400);
+    }
+    return jsonResponse({
+      success: true,
+      username: payload.sub,
+      canEditUsername: false,
+      edgeStateless: true,
+    });
+  }
+
   if (route === '/auth/logout' && method === 'POST') {
     const authHeader = request.headers.get('Authorization') || '';
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
